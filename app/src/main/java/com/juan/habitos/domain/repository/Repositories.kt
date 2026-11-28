@@ -94,6 +94,11 @@ interface AdultDeviceRepository {
     suspend fun devices(profileId: String): List<AdultManagedDevice>
     suspend fun deactivate(profileId: String, deviceId: String): AdultManagedDevice
 }
+interface AdultWeeklyDeclarationRepository {
+    suspend fun load(profileId: String): WeeklyDeclarationData
+    suspend fun create(profileId: String, draft: WeeklyDeclarationDraft): AdultWeeklyDeclaration
+    suspend fun revoke(profileId: String, declarationId: String): AdultWeeklyDeclaration
+}
 class AdultDeviceNotFoundException : Exception("Managed device not found")
 enum class DeviceLinkFailureReason { INVALID_OR_EXPIRED_CODE, INSTALLATION_CONFLICT, BOOTSTRAP_EXPIRED, SERVER_ERROR }
 class DeviceLinkException(val reason: DeviceLinkFailureReason, message: String) : Exception(message)

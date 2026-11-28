@@ -22,6 +22,7 @@ import com.juan.habitos.data.remote.DeviceRequestAuthorization
 import com.juan.habitos.data.remote.RemoteActivitySuggestionRepository
 import com.juan.habitos.data.remote.RemoteMonitoringConsentRepository
 import com.juan.habitos.data.remote.RemoteAdultDeviceRepository
+import com.juan.habitos.data.remote.RemoteAdultWeeklyDeclarationRepository
 import com.juan.habitos.data.remote.AdultUsageRepository
 import com.juan.habitos.data.remote.DeviceUsageRepository
 import com.juan.habitos.data.remote.ProfileFormDiagnostics
@@ -82,6 +83,9 @@ class HabitosApplication : Application() {
     val adultDeviceRepository by lazy {
         if (BuildConfig.DEMO_MODE) PreviewAdultDeviceRepository()
         else RemoteAdultDeviceRepository(habitsApi, adultRequestAuthorization)
+    }
+    val adultWeeklyDeclarationRepository by lazy {
+        RemoteAdultWeeklyDeclarationRepository(HabitsApiClient.weeklyDeclarationsApi, adultRequestAuthorization)
     }
     val activitySuggestionRepository by lazy {
         if (BuildConfig.DEMO_MODE) PreviewActivitySuggestionRepository()

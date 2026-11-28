@@ -279,6 +279,23 @@ data class UsageDto(val profileId: String, val currentMinutes: Int, val expected
 data class AnalysisDto(val profileId: String, val summary: String)
 
 interface HabitsApi {
+    @POST("api/v1/profiles/{profileId}/weekly-declarations")
+    suspend fun createWeeklyDeclaration(
+        @Path("profileId") profileId: String,
+        @Header("Authorization") authorization: String,
+        @Body request: WeeklyDeclarationRequest,
+    ): WeeklyDeclarationDto = error("Not implemented")
+    @GET("api/v1/profiles/{profileId}/weekly-declarations")
+    suspend fun getWeeklyDeclarations(
+        @Path("profileId") profileId: String,
+        @Header("Authorization") authorization: String,
+    ): List<WeeklyDeclarationDto> = error("Not implemented")
+    @DELETE("api/v1/profiles/{profileId}/weekly-declarations/{declarationId}")
+    suspend fun revokeWeeklyDeclaration(
+        @Path("profileId") profileId: String,
+        @Path("declarationId") declarationId: String,
+        @Header("Authorization") authorization: String,
+    ): WeeklyDeclarationDto = error("Not implemented")
     @POST("api/v1/profiles/{profileId}/child-offers/opportunities")
     suspend fun postAutomaticOpportunity(@Path("profileId") profileId: String, @Header("Authorization") authorization: String, @Body request: AutomaticOpportunityRequest): AutomaticOpportunityResponseDto = error("Not implemented")
     @POST("api/v1/profiles/{profileId}/child-offers/opportunities/events")
@@ -390,6 +407,13 @@ object HabitsApiClient {
             .client(okhttp3.OkHttpClient.Builder().retryOnConnectionFailure(false).build())
             .addConverterFactory(GsonConverterFactory.create(GsonBuilder().serializeNulls().create()))
             .build().create(F12EvidenceApi::class.java)
+    }
+    /** Revision-creating declarations are never retried implicitly by OkHttp. */
+    val weeklyDeclarationsApi: HabitsApi by lazy {
+        Retrofit.Builder().baseUrl(BuildConfig.API_BASE_URL)
+            .client(okhttp3.OkHttpClient.Builder().retryOnConnectionFailure(false).build())
+            .addConverterFactory(GsonConverterFactory.create(GsonBuilder().serializeNulls().create()))
+            .build().create(HabitsApi::class.java)
     }
     val adultMessagesApi: AdultMessagesApi by lazy {
         Retrofit.Builder()

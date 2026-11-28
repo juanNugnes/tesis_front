@@ -365,10 +365,27 @@ private inline fun <reified T : ViewModel> factory(crossinline create: () -> T) 
             val session by app.deviceSessionRepository.session.collectAsStateWithLifecycle(initialValue = DeviceSession())
             val mode = session.mode ?: return@composable
             if (mode == DeviceMode.ADULT) {
-                val vm: ProfileContextViewModel = viewModel(factory = factory { ProfileContextViewModel(app.profileContextRepository, BuildConfig.DEMO_MODE) })
+                val profile by app.adultProfileRepository.profile.collectAsStateWithLifecycle(initialValue = null)
+                val profileId = profile?.id ?: return@composable
+                val vm: ProfileContextViewModel = viewModel(key = "profile-contexts-$profileId", factory = factory { ProfileContextViewModel(app.profileContextRepository, BuildConfig.DEMO_MODE) })
                 val state by vm.state.collectAsStateWithLifecycle()
-                LaunchedEffect(state.adultAuthenticationRequired) { if (state.adultAuthenticationRequired) nav.navigate("adultAuth") { popUpTo("adult") { inclusive = true } } }
-                ProfileContextScreen(state, vm::beginCreate, vm::beginEdit, vm::delete, vm::type, vm::startDate, vm::endDate, vm::description, vm::save, vm::dismissForm) { nav.popBackStack() }
+                val declarationsVm: AdultWeeklyDeclarationsViewModel = viewModel(
+                    key = "weekly-declarations-$profileId",
+                    factory = factory { AdultWeeklyDeclarationsViewModel(app.adultWeeklyDeclarationRepository, profileId, BuildConfig.DEMO_MODE) },
+                )
+                val declarationsState by declarationsVm.state.collectAsStateWithLifecycle()
+                LaunchedEffect(state.adultAuthenticationRequired, declarationsState.adultAuthenticationRequired) {
+                    if (state.adultAuthenticationRequired || declarationsState.adultAuthenticationRequired) {
+                        nav.navigate("adultAuth") { popUpTo("adult") { inclusive = true } }
+                    }
+                }
+                ProfileContextScreen(
+                    state, declarationsState,
+                    vm::beginCreate, vm::beginEdit, vm::delete, vm::type, vm::startDate, vm::endDate, vm::description, vm::save, vm::dismissForm,
+                    declarationsVm::refresh, declarationsVm::beginCreate, declarationsVm::dismissForm, declarationsVm::device,
+                    declarationsVm::assignmentVerified, declarationsVm::sharedPhone, declarationsVm::contextDeclared, declarationsVm::save,
+                    declarationsVm::requestRevoke, declarationsVm::confirmRevoke, declarationsVm::cancelRevoke,
+                ) { nav.popBackStack() }
             }
         }
         composable(SAME_DEVICE_MONITORING_ROUTE) {

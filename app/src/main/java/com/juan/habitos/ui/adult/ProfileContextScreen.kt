@@ -19,6 +19,7 @@ import com.juan.habitos.domain.model.ProfileContext
 import com.juan.habitos.domain.model.ProfileContextType
 import com.juan.habitos.ui.state.ProfileContextFormState
 import com.juan.habitos.ui.state.ProfileContextUiState
+import com.juan.habitos.ui.state.AdultWeeklyDeclarationsUiState
 import com.juan.habitos.ui.theme.AppColors
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -36,6 +37,7 @@ internal fun profileContextTypeLabel(type: ProfileContextType): String = when (t
 @Composable
 fun ProfileContextScreen(
     state: ProfileContextUiState,
+    weeklyDeclarations: AdultWeeklyDeclarationsUiState,
     onAdd: () -> Unit,
     onEdit: (ProfileContext) -> Unit,
     onDelete: (String) -> Unit,
@@ -45,6 +47,17 @@ fun ProfileContextScreen(
     onDescription: (String) -> Unit,
     onSave: () -> Unit,
     onDismissForm: () -> Unit,
+    onRefreshDeclarations: () -> Unit,
+    onBeginDeclaration: () -> Unit,
+    onDismissDeclaration: () -> Unit,
+    onDeclarationDevice: (String) -> Unit,
+    onAssignmentVerified: (Boolean) -> Unit,
+    onSharedPhone: (Boolean) -> Unit,
+    onContextDeclared: (Boolean) -> Unit,
+    onSaveDeclaration: () -> Unit,
+    onRequestRevokeDeclaration: (String) -> Unit,
+    onConfirmRevokeDeclaration: () -> Unit,
+    onCancelRevokeDeclaration: () -> Unit,
     onBack: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -62,7 +75,7 @@ fun ProfileContextScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onBack) { Text("←", color = Color.White, fontSize = 24.sp) }
                     Column {
-                        Text("Contexto", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text("Contexto familiar", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         Text(
                             "Podés registrar situaciones que ayuden a interpretar cambios en la rutina.",
                             color = Color(0xFFCBD5E1),
@@ -98,6 +111,22 @@ fun ProfileContextScreen(
                     enabled = !state.refreshing && !state.submitting && state.deletingId == null,
                     onEdit = { onEdit(context) },
                     onDelete = { pendingDelete = context },
+                )
+            }
+            item {
+                WeeklyDeclarationsSection(
+                    state = weeklyDeclarations,
+                    onRefresh = onRefreshDeclarations,
+                    onBeginCreate = onBeginDeclaration,
+                    onDismissCreate = onDismissDeclaration,
+                    onDevice = onDeclarationDevice,
+                    onAssignmentVerified = onAssignmentVerified,
+                    onSharedPhone = onSharedPhone,
+                    onContextDeclared = onContextDeclared,
+                    onSave = onSaveDeclaration,
+                    onRequestRevoke = onRequestRevokeDeclaration,
+                    onConfirmRevoke = onConfirmRevokeDeclaration,
+                    onCancelRevoke = onCancelRevokeDeclaration,
                 )
             }
             item { Spacer(Modifier.navigationBarsPadding()) }

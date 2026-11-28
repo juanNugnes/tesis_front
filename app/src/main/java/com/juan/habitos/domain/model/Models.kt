@@ -221,6 +221,45 @@ data class AdultManagedDevice(
     val lastSeenAt: String? = null,
 )
 
+data class AdultWeeklyDeclaration(
+    val id: String,
+    val profileId: String,
+    val deviceId: String,
+    val revision: Int,
+    val timeZone: String?,
+    val effectiveFrom: LocalDate,
+    val effectiveTo: LocalDate?,
+    val assignmentVerified: Boolean,
+    val sharedPhone: Boolean,
+    val contextDeclared: Boolean,
+    val createdAt: Instant,
+    val revokedAt: Instant?,
+    val revokedEffectiveDate: LocalDate?,
+)
+
+data class WeeklyDeclarationDevice(
+    val id: String,
+    val platform: String,
+    val timeZone: String?,
+    val lastCapturedAt: Instant?,
+    val f12TimeZoneVerified: Boolean = false,
+)
+
+data class WeeklyDeclarationData(
+    val declarations: List<AdultWeeklyDeclaration>,
+    val devices: List<WeeklyDeclarationDevice>,
+)
+
+data class WeeklyDeclarationDraft(
+    val deviceId: String,
+    val timeZone: String,
+    val effectiveFrom: LocalDate,
+    val effectiveTo: LocalDate?,
+    val assignmentVerified: Boolean,
+    val sharedPhone: Boolean,
+    val contextDeclared: Boolean,
+)
+
 data class DeviceProfileClaim(
     val device: RegisteredDevice,
     val profile: Profile,

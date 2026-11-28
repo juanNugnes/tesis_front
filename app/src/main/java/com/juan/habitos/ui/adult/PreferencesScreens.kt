@@ -50,7 +50,7 @@ private val restrictionLabels = linkedMapOf(
         item { ProfileGroup("Información", "👤", "Datos del perfil", "Nombre, edad y avatar") { openProfileEditor(onEditProfile) } }
         item { ProfileGroup("Rutinas", "🕒", "Horarios de escuela y sueño", profileScheduleSummary(profile), onSchedules) }
         item { ProfileGroup("Actividades", "🌿", "Preferencias y necesidades", "Personalizá las actividades sugeridas", onPreferences) }
-        if (onContexts != null) item { ProfileGroup("Rutinas", "📅", "Contexto", "Registrá situaciones y cambios de rutina", onContexts) }
+        if (onContexts != null) item { ProfileGroup("Rutinas", "📅", "Contexto familiar", "Situaciones y declaraciones semanales", onContexts) }
         if (onLinkedDevices != null) item { ProfileGroup("Seguridad", "📱", "Dispositivos vinculados", "Consultá y desvinculá dispositivos infantiles", onLinkedDevices) }
         if (onMonitoringConsent != null) item { ProfileGroup("Privacidad", "🔒", "Autorización de monitoreo", "Administrá el consentimiento para registrar el uso", onMonitoringConsent) }
         if (onAdultLinkCode != null) item { ProfileGroup("Vinculación", "🔗", "Vincular a un adulto responsable", "Generá un código temporal para este perfil", onAdultLinkCode) }
