@@ -63,6 +63,17 @@ class DashboardDemoViewModelTest {
     @Before fun setup() { Dispatchers.setMain(dispatcher) }
     @After fun tearDown() { Dispatchers.resetMain() }
 
+    @Test fun `real attention state never invents behavioral findings`() {
+        val state = AdultAttentionTabUiState()
+
+        assertTrue(state.factors.isEmpty())
+        assertTrue(state.comparisons.isEmpty())
+        assertEquals(
+            "Todavía no hay información suficiente para identificar cambios en los hábitos de uso.",
+            state.informationMessage,
+        )
+    }
+
     @Test fun `matching demo profile uses fixture without reading or writing real usage`() = runTest(dispatcher) {
         val profiles = DashboardDemoProfileRepository(Profile("Santiago", "🦊", 8, id = "profile-1"))
         val realUsage = DashboardRealUsageRepository()

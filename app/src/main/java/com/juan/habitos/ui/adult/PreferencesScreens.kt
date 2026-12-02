@@ -5,15 +5,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.juan.habitos.domain.model.*
 import com.juan.habitos.ui.state.ChildPreferencesUiState
+import com.juan.habitos.ui.state.ChangePinUiState
 import com.juan.habitos.ui.state.PreferencesFormUiState
 import com.juan.habitos.ui.state.ParentalScreenTimeUiState
 import com.juan.habitos.ui.state.ProfileScheduleUiState
@@ -43,7 +47,7 @@ private val restrictionLabels = linkedMapOf(
     ActivityRestriction.HIGH_CONCENTRATION to "Actividades que requieren mucha concentración", ActivityRestriction.NONE to "Ninguna de estas",
 )
 
-@Composable fun AdultProfileScreen(profile: Profile, onEditProfile: () -> Unit, onSchedules: () -> Unit, onPreferences: () -> Unit, onContexts: (() -> Unit)?, onLinkedDevices: (() -> Unit)?, onMonitoringConsent: (() -> Unit)?, onAdultLinkCode: (() -> Unit)?, onUsageDiagnostics: (() -> Unit)?, onBack: () -> Unit) {
+@Composable fun AdultProfileScreen(profile: Profile, onEditProfile: () -> Unit, onSchedules: () -> Unit, onPreferences: () -> Unit, onContexts: (() -> Unit)?, onLinkedDevices: (() -> Unit)?, onMonitoringConsent: (() -> Unit)?, onAdultLinkCode: (() -> Unit)?, onChangePin: () -> Unit, onUsageDiagnostics: (() -> Unit)?, onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().background(AppColors.Surface).statusBarsPadding(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Row(verticalAlignment = Alignment.CenterVertically) { IconButton(onBack) { Text("←", color = Color.White, fontSize = 24.sp) }; Text("Perfil de ${profile.name}", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold) } }
         item { Card(colors = CardDefaults.cardColors(containerColor = AppColors.Card), shape = RoundedCornerShape(18.dp)) { Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) { Text(profile.avatar, fontSize = 46.sp); Spacer(Modifier.width(14.dp)); Text("${profile.name} · ${profile.age} años", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) } } }
@@ -54,10 +58,58 @@ private val restrictionLabels = linkedMapOf(
         if (onLinkedDevices != null) item { ProfileGroup("Seguridad", "📱", "Dispositivos vinculados", "Consultá y desvinculá dispositivos infantiles", onLinkedDevices) }
         if (onMonitoringConsent != null) item { ProfileGroup("Privacidad", "🔒", "Autorización de monitoreo", "Administrá el consentimiento para registrar el uso", onMonitoringConsent) }
         if (onAdultLinkCode != null) item { ProfileGroup("Vinculación", "🔗", "Vincular a un adulto responsable", "Generá un código temporal para este perfil", onAdultLinkCode) }
-        item { ProfileGroup("Seguridad", "🔐", "Cambiar PIN") }
+        item { ProfileGroup("Seguridad", "🔐", "Cambiar PIN", "Actualizá el acceso al panel adulto", onChangePin) }
         if (onUsageDiagnostics != null) item { ProfileGroup("Herramientas de desarrollo", "🛠️", "Diagnóstico de uso", "Solo disponible en versión de desarrollo", onUsageDiagnostics) }
         item { Spacer(Modifier.navigationBarsPadding()) }
     }
+}
+
+@Composable fun ChangePinScreen(
+    state: ChangePinUiState,
+    onCurrentPin: (String) -> Unit,
+    onNewPin: (String) -> Unit,
+    onConfirmation: (String) -> Unit,
+    onSave: () -> Unit,
+    onSaved: () -> Unit,
+    onBack: () -> Unit,
+) {
+    LaunchedEffect(state.saved) { if (state.saved) onSaved() }
+    Scaffold(containerColor = AppColors.Surface) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).statusBarsPadding().navigationBarsPadding().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onBack) { Text("←", color = Color.White, fontSize = 24.sp) }
+                Text("Cambiar PIN", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            }
+            Text("Ingresá el PIN actual y elegí uno nuevo de cuatro dígitos.", color = Color(0xFFCBD5E1))
+            PinField("PIN actual", state.currentPin, onCurrentPin)
+            PinField("PIN nuevo", state.newPin, onNewPin)
+            PinField("Confirmar PIN nuevo", state.confirmation, onConfirmation)
+            state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+            Button(
+                onClick = onSave,
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                enabled = state.canSubmit,
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Purple),
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(if (state.submitting) "Guardando…" else "Guardar PIN", fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable private fun PinField(label: String, value: String, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        colors = darkTextFieldColors(),
+    )
 }
 
 internal fun openProfileEditor(onEditProfile: () -> Unit) = onEditProfile()

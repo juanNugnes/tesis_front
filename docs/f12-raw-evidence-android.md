@@ -90,7 +90,7 @@ un día local ya cerrado. La APK de desarrollo se compila explícitamente:
 ```powershell
 .\gradlew.bat assembleDebug `
   -PdemoMode=false `
-  -PapiBaseUrl=https://modera-api.duckdns.org/ `
+  -PbackendEnvironment=aws `
   -Pf12RawEvidenceCaptureEnabled=true `
   -Pf12RawEvidenceTransportEnabled=true
 ```

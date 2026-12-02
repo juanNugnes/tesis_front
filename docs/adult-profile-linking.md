@@ -4,7 +4,7 @@ Usar `DEMO_MODE=false`. Para un teléfono físico conectado por USB, compilar ap
 
 ```powershell
 $env:JAVA_HOME='C:\Users\Juan\.jdks\jbr-21.0.11'
-.\gradlew.bat assembleDebug -PdemoMode=false -PapiBaseUrl=http://127.0.0.1:8000/
+.\gradlew.bat assembleDebug -PdemoMode=false -PbackendEnvironment=custom -PapiBaseUrl=http://127.0.0.1:8000/
 $adbTool=Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
 & $adbTool reverse tcp:8000 tcp:8000
 & $adbTool install -r 'app\build\outputs\apk\debug\app-debug.apk'

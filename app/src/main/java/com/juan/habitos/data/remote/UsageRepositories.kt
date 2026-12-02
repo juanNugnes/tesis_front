@@ -27,6 +27,7 @@ data class PendingUsageSnapshot(
     val authorizationBlockReason: UsageAuthorizationBlockReason? = null,
     val blockedCredentialFingerprint: String? = null,
     val conflictCode: UsageConflictCode? = null,
+    val permanentHttpCode: Int? = null,
     val attemptCount: Int = 0,
     val lastAttemptAtEpochMillis: Long? = null,
 )
@@ -65,7 +66,7 @@ class UsageSyncCoordinator(
     private val queueStore: PendingUsageSnapshotStore,
     private val nowEpochMillis: () -> Long = System::currentTimeMillis,
     private val synchronization: Mutex = Mutex(),
-    private val onAutomaticPause: suspend () -> Unit = {},
+    private val onAutomaticPause: suspend (UsageAuthorizationBlockReason) -> Unit = {},
 ) {
     suspend fun resumeAfterMonitoringAuthorization(profileId: String) = synchronization.withLock {
         queueStore.update(profileId) { queue ->
@@ -87,10 +88,71 @@ class UsageSyncCoordinator(
     }
 
     suspend fun isAuthorizationPaused(profileId: String, token: String): Boolean =
-        queueStore.load(profileId).entries.any {
+        authorizationPauseReason(profileId, token) != null
+
+    suspend fun authorizationPauseReason(profileId: String, token: String): UsageAuthorizationBlockReason? =
+        queueStore.load(profileId).entries.firstOrNull {
             it.state == UsageQueueEntryState.AUTHORIZATION_BLOCKED &&
                 it.blockedCredentialFingerprint == credentialFingerprint(token)
+        }?.authorizationBlockReason
+
+    /**
+     * Safely probes a remotely granted monitoring consent by replaying the exact blocked snapshot.
+     * The payload and snapshot id remain unchanged, so a lost response is idempotent. Uncertain
+     * responses leave the queue blocked.
+     */
+    suspend fun reconcileMonitoringAuthorization(profileId: String, token: String): UsageSyncOutcome = synchronization.withLock {
+        val fingerprint = credentialFingerprint(token)
+        val blocked = queueStore.load(profileId).entries
+            .filter { entry ->
+                entry.state == UsageQueueEntryState.AUTHORIZATION_BLOCKED &&
+                    entry.authorizationBlockReason == UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED &&
+                    entry.blockedCredentialFingerprint == fingerprint
+            }
+            .minByOrNull { Instant.parse(it.request.capturedAt) }
+            ?: return@withLock outcome(UsageSyncStatus.AUTHORIZATION_PAUSED, profileId, authorizationMessage(UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED), UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED)
+
+        markAttempt(profileId, blocked)
+        try {
+            val response = authorization.execute { header -> api.postUsageSnapshot(profileId, header, blocked.request) }
+            removeEntry(profileId, blocked.request.snapshotId)
+            unblockMonitoringAuthorization(profileId, fingerprint)
+            outcome(UsageSyncStatus.SYNCED, profileId, null, overview = response.usage.toOverview())
+        } catch (exception: DeviceAuthenticationRequiredException) {
+            val reason = when (exception.reason) {
+                DeviceAuthenticationFailureReason.MISSING_CREDENTIAL -> UsageAuthorizationBlockReason.MISSING_CREDENTIAL
+                DeviceAuthenticationFailureReason.EXPIRED_OR_INVALID -> UsageAuthorizationBlockReason.EXPIRED_OR_INVALID
+            }
+            replaceAuthorizationBlock(profileId, fingerprint, reason)
+            onAutomaticPause(reason)
+            outcome(UsageSyncStatus.AUTHORIZATION_PAUSED, profileId, authorizationMessage(reason), reason)
+        } catch (exception: HttpException) {
+            when (exception.code()) {
+                401, 403 -> {
+                    val reason = authorizationReason(exception)
+                    replaceAuthorizationBlock(profileId, fingerprint, reason)
+                    onAutomaticPause(reason)
+                    outcome(UsageSyncStatus.AUTHORIZATION_PAUSED, profileId, authorizationMessage(reason), reason)
+                }
+                409 -> {
+                    recordBlockedConflict(profileId, blocked.request.snapshotId, conflictCode(exception))
+                    outcome(
+                        UsageSyncStatus.AUTHORIZATION_PAUSED,
+                        profileId,
+                        "El conflicto no confirma la autorización; la cola permanece pausada.",
+                        UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED,
+                    )
+                }
+                in 500..599, 408, 425, 429 -> outcome(UsageSyncStatus.RETRYABLE_FAILURE, profileId, "La autorización no pudo confirmarse; la cola permanece pausada.", UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED)
+                else -> outcome(UsageSyncStatus.PERMANENT_FAILURE, profileId, "El servidor rechazó la verificación; la cola permanece pausada.", UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED)
+            }
+        } catch (_: IOException) {
+            outcome(UsageSyncStatus.RETRYABLE_FAILURE, profileId, "La autorización no pudo confirmarse; la cola permanece pausada.", UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED)
+        } catch (exception: Exception) {
+            if (!exception.hasCause<IOException>()) throw exception
+            outcome(UsageSyncStatus.RETRYABLE_FAILURE, profileId, "La autorización no pudo confirmarse; la cola permanece pausada.", UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED)
         }
+    }
 
     suspend fun synchronize(): UsageSyncOutcome = synchronization.withLock {
         val profile = profileStore.profile.first()
@@ -104,7 +166,7 @@ class UsageSyncCoordinator(
         if (token == null) {
             val reason = UsageAuthorizationBlockReason.MISSING_CREDENTIAL
             blockAuthorization(profileId, null, reason)
-            onAutomaticPause()
+            onAutomaticPause(reason)
             return@withLock outcome(UsageSyncStatus.AUTHORIZATION_PAUSED, profileId, authorizationMessage(reason), reason)
         }
         if (!runCatching(hasUsageAccess).getOrDefault(false)) {
@@ -120,6 +182,7 @@ class UsageSyncCoordinator(
 
         var latestOverview: UsageOverview? = queue.lastSnapshot?.toOverview()
         var capturedThisRun = false
+        var isolatedPermanentRejection = false
         while (true) {
             queue = queueStore.load(profileId)
             val next = queue.entries.asSequence()
@@ -138,7 +201,16 @@ class UsageSyncCoordinator(
                         CaptureResult.NOT_DUE -> Unit
                     }
                 }
-                return@withLock outcome(UsageSyncStatus.SYNCED, profileId, null, overview = latestOverview)
+                return@withLock if (isolatedPermanentRejection) {
+                    outcome(
+                        UsageSyncStatus.PERMANENT_FAILURE,
+                        profileId,
+                        "Se aisló una instantánea rechazada permanentemente; las demás métricas continuaron sincronizándose.",
+                        overview = latestOverview,
+                    )
+                } else {
+                    outcome(UsageSyncStatus.SYNCED, profileId, null, overview = latestOverview)
+                }
             }
 
             markAttempt(profileId, next)
@@ -152,27 +224,31 @@ class UsageSyncCoordinator(
                     DeviceAuthenticationFailureReason.EXPIRED_OR_INVALID -> UsageAuthorizationBlockReason.EXPIRED_OR_INVALID
                 }
                 blockAuthorization(profileId, fingerprint, reason)
-                onAutomaticPause()
+                onAutomaticPause(reason)
                 return@withLock outcome(UsageSyncStatus.AUTHORIZATION_PAUSED, profileId, authorizationMessage(reason), reason, latestOverview)
             } catch (exception: HttpException) {
                 when (exception.code()) {
                     401, 403 -> {
                         val reason = authorizationReason(exception)
                         blockAuthorization(profileId, fingerprint, reason)
-                        onAutomaticPause()
+                        onAutomaticPause(reason)
                         return@withLock outcome(UsageSyncStatus.AUTHORIZATION_PAUSED, profileId, authorizationMessage(reason), reason, latestOverview)
                     }
                     409 -> {
                         quarantine(profileId, next.request.snapshotId, conflictCode(exception))
                         continue
                     }
-                    in 500..599 -> {
+                    in 500..599, 408, 425, 429 -> {
                         val capture = if (!capturedThisRun) captureIfDue(profile, queueStore.load(profileId)) else CaptureResult.NOT_DUE
                         capturedThisRun = capturedThisRun || capture == CaptureResult.ADDED
                         val status = if (capture == CaptureResult.FULL) UsageSyncStatus.QUEUE_FULL else UsageSyncStatus.RETRYABLE_FAILURE
                         return@withLock outcome(status, profileId, if (status == UsageSyncStatus.QUEUE_FULL) "La cola está completa y el servidor continúa temporalmente inaccesible." else "Las métricas están guardadas y pendientes de sincronización.", overview = latestOverview)
                     }
-                    else -> return@withLock outcome(UsageSyncStatus.PERMANENT_FAILURE, profileId, "El servidor rechazó la sincronización; la instantánea se conservó.", overview = latestOverview)
+                    else -> {
+                        quarantinePermanent(profileId, next.request.snapshotId, exception.code())
+                        isolatedPermanentRejection = true
+                        continue
+                    }
                 }
             } catch (_: IOException) {
                 val capture = if (!capturedThisRun) captureIfDue(profile, queueStore.load(profileId)) else CaptureResult.NOT_DUE
@@ -193,13 +269,13 @@ class UsageSyncCoordinator(
     private suspend fun captureIfDue(profile: Profile, queue: UsageSnapshotQueue): CaptureResult {
         val now = nowEpochMillis()
         if (queue.lastCaptureAtEpochMillis?.let { now - it < CAPTURE_INTERVAL_MILLIS } == true) return CaptureResult.NOT_DUE
-        if (queue.entries.size >= MAX_QUEUE_ENTRIES) return CaptureResult.FULL
+        if (queue.activeEntryCount() >= MAX_QUEUE_ENTRIES) return CaptureResult.FULL
         val request = collector.capture(profile, Instant.ofEpochMilli(now))
         var result = CaptureResult.NOT_DUE
         queueStore.update(requireNotNull(profile.id)) { current ->
             when {
                 current.lastCaptureAtEpochMillis?.let { now - it < CAPTURE_INTERVAL_MILLIS } == true -> current
-                current.entries.size >= MAX_QUEUE_ENTRIES -> current.also { result = CaptureResult.FULL }
+                current.activeEntryCount() >= MAX_QUEUE_ENTRIES -> current.also { result = CaptureResult.FULL }
                 else -> current.copy(
                     entries = (current.entries + PendingUsageSnapshot(profile.id, request)).sortedBy { Instant.parse(it.request.capturedAt) },
                     lastCaptureAtEpochMillis = now,
@@ -218,6 +294,29 @@ class UsageSyncCoordinator(
         }) }
     }
 
+    private suspend fun unblockMonitoringAuthorization(profileId: String, fingerprint: String) {
+        queueStore.update(profileId) { queue -> queue.copy(entries = queue.entries.map { entry ->
+            if (
+                entry.state == UsageQueueEntryState.AUTHORIZATION_BLOCKED &&
+                entry.authorizationBlockReason == UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED &&
+                entry.blockedCredentialFingerprint == fingerprint
+            ) entry.copy(state = UsageQueueEntryState.PENDING, authorizationBlockReason = null, blockedCredentialFingerprint = null)
+            else entry
+        }) }
+    }
+
+    private suspend fun replaceAuthorizationBlock(
+        profileId: String,
+        fingerprint: String,
+        reason: UsageAuthorizationBlockReason,
+    ) {
+        queueStore.update(profileId) { queue -> queue.copy(entries = queue.entries.map { entry ->
+            if (entry.state == UsageQueueEntryState.AUTHORIZATION_BLOCKED && entry.blockedCredentialFingerprint == fingerprint) {
+                entry.copy(authorizationBlockReason = reason)
+            } else entry
+        }) }
+    }
+
     private suspend fun markAttempt(profileId: String, entry: PendingUsageSnapshot) {
         queueStore.update(profileId) { queue -> queue.replace(entry.request.snapshotId) { it.copy(attemptCount = it.attemptCount + 1, lastAttemptAtEpochMillis = nowEpochMillis()) } }
     }
@@ -228,6 +327,16 @@ class UsageSyncCoordinator(
 
     private suspend fun quarantine(profileId: String, snapshotId: String, code: UsageConflictCode) {
         queueStore.update(profileId) { queue -> queue.replace(snapshotId) { it.copy(state = UsageQueueEntryState.QUARANTINED, conflictCode = code) } }
+    }
+
+    private suspend fun quarantinePermanent(profileId: String, snapshotId: String, httpCode: Int) {
+        queueStore.update(profileId) { queue -> queue.replace(snapshotId) {
+            it.copy(state = UsageQueueEntryState.QUARANTINED, permanentHttpCode = httpCode)
+        } }
+    }
+
+    private suspend fun recordBlockedConflict(profileId: String, snapshotId: String, code: UsageConflictCode) {
+        queueStore.update(profileId) { queue -> queue.replace(snapshotId) { it.copy(conflictCode = code) } }
     }
 
     private suspend fun blockAuthorization(profileId: String, fingerprint: String?, reason: UsageAuthorizationBlockReason) {
@@ -285,6 +394,7 @@ class UsageSyncCoordinator(
 
 private fun UsageSnapshotQueue.replace(snapshotId: String, transform: (PendingUsageSnapshot) -> PendingUsageSnapshot) =
     copy(entries = entries.map { if (it.request.snapshotId == snapshotId) transform(it) else it })
+private fun UsageSnapshotQueue.activeEntryCount(): Int = entries.count { it.state != UsageQueueEntryState.QUARANTINED }
 
 private fun credentialFingerprint(token: String): String = MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
 private inline fun <reified T : Throwable> Throwable.hasCause(): Boolean = generateSequence(this) { it.cause }.any { it is T }

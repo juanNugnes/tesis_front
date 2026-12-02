@@ -15,7 +15,7 @@ El flujo real está habilitado solamente con `DEMO_MODE=false`. La demo continú
 4. Compilar una APK real para el túnel USB:
 
    ```powershell
-   .\gradlew.bat assembleDebug -PdemoMode=false -PapiBaseUrl=http://127.0.0.1:8000/
+   .\gradlew.bat assembleDebug -PdemoMode=false -PbackendEnvironment=custom -PapiBaseUrl=http://127.0.0.1:8000/
    ```
 
 El `adb reverse` debe repetirse después de desconectar o reiniciar el teléfono.

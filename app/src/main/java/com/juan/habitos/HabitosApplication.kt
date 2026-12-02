@@ -124,7 +124,13 @@ class HabitosApplication : Application() {
             usageApi,
             deviceRequestAuthorization,
             pendingUsageSnapshotStore,
-            onAutomaticPause = { usageWorkScheduler.cancel() },
+            onAutomaticPause = { reason ->
+                if (reason == com.juan.habitos.data.remote.UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED) {
+                    usageWorkScheduler.ensureScheduled()
+                } else {
+                    usageWorkScheduler.cancel()
+                }
+            },
         )
     }
     val usageWorkController by lazy {

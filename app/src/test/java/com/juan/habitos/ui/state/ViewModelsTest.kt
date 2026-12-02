@@ -63,7 +63,13 @@ private class TestDeviceRepo : DeviceRepository {
     }
     override suspend fun claimProfile(code: String): DeviceProfileClaim = error("Not used")
 }
-private class TestPinStore : PinStore { var pin = ""; override suspend fun save(pin: String) { this.pin = pin }; override suspend fun verify(pin: String) = pin == this.pin }
+private class TestPinStore : PinStore {
+    var pin = ""
+    var saveCalls = 0
+    var verifyCalls = 0
+    override suspend fun save(pin: String) { saveCalls++; this.pin = pin }
+    override suspend fun verify(pin: String): Boolean { verifyCalls++; return pin == this.pin }
+}
 private class TestUsage : UsageRepository { override suspend fun daily(period: DashboardPeriod) = DailyUsage(if(period == DashboardPeriod.TODAY) 165 else 900, 180, 8); override suspend fun apps() = emptyList<AppUsage>(); override suspend fun recommendation() = Recommendation("","","") }
 private class MutableOverviewUsage(var value: UsageOverview) : UsageRepository {
     override suspend fun overview(period: DashboardPeriod) = value
@@ -477,6 +483,45 @@ class ViewModelsTest {
     @Test fun `pin creation accepts four digits and supports delete`() = runTest(dispatcher) { val store = TestPinStore(); val vm = PinViewModel(store); vm.digit(1,true) {}; vm.digit(2,true) {}; vm.delete(); assertEquals("1", vm.state.value.digits); vm.digit(2,true) {}; vm.digit(3,true) {}; vm.digit(4,true) {}; advanceUntilIdle(); assertEquals("1234", store.pin) }
     @Test fun `incorrect pin clears and shows error`() = runTest(dispatcher) { val store = TestPinStore().apply { pin = "1234" }; val vm = PinViewModel(store); repeat(4) { vm.digit(9,false) {} }; advanceUntilIdle(); assertEquals("", vm.state.value.digits); assertTrue(vm.state.value.error) }
     @Test fun `correct pin invokes completion`() = runTest(dispatcher) { val store = TestPinStore().apply { pin = "1234" }; val vm = PinViewModel(store); var done = false; (1..4).forEach { vm.digit(it,false) { done = true } }; advanceUntilIdle(); assertTrue(done) }
+    @Test fun `change pin verifies current value before replacing secure hash`() = runTest(dispatcher) {
+        val store = TestPinStore().apply { pin = "1234" }
+        val vm = ChangePinViewModel(store)
+        vm.currentPin("1234"); vm.newPin("5678"); vm.confirmation("5678")
+
+        vm.save(); advanceUntilIdle()
+
+        assertEquals("5678", store.pin)
+        assertEquals(1, store.verifyCalls)
+        assertEquals(1, store.saveCalls)
+        assertTrue(vm.state.value.saved)
+        assertFalse(store.verify("1234"))
+        assertTrue(store.verify("5678"))
+    }
+    @Test fun `change pin rejects incorrect current pin without writing`() = runTest(dispatcher) {
+        val store = TestPinStore().apply { pin = "1234" }
+        val vm = ChangePinViewModel(store)
+        vm.currentPin("9999"); vm.newPin("5678"); vm.confirmation("5678")
+
+        vm.save(); advanceUntilIdle()
+
+        assertEquals("1234", store.pin)
+        assertEquals(0, store.saveCalls)
+        assertEquals("", vm.state.value.currentPin)
+        assertNotNull(vm.state.value.errorMessage)
+    }
+    @Test fun `change pin requires matching confirmation and blocks duplicate submit`() = runTest(dispatcher) {
+        val store = TestPinStore().apply { pin = "1234" }
+        val vm = ChangePinViewModel(store)
+        vm.currentPin("1234"); vm.newPin("5678"); vm.confirmation("5679")
+        vm.save(); advanceUntilIdle()
+        assertEquals(0, store.verifyCalls)
+        assertEquals(0, store.saveCalls)
+
+        vm.confirmation("5678")
+        vm.save(); vm.save(); advanceUntilIdle()
+        assertEquals(1, store.verifyCalls)
+        assertEquals(1, store.saveCalls)
+    }
     @Test fun `dashboard changes period`() = runTest(dispatcher) { val vm = AdultViewModel(TestProfileRepo(), TestUsage(), TestAlerts()); vm.period(DashboardPeriod.WEEK); advanceUntilIdle(); assertEquals(DashboardPeriod.WEEK, vm.state.value.period); assertEquals(900, vm.state.value.usage.currentMinutes) }
     @Test fun `adult dashboard keeps every application and derives readable remote names`() = runTest(dispatcher) {
         val profileRepo = TestProfileRepo()

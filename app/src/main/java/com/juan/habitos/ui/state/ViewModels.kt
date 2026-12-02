@@ -202,6 +202,71 @@ class PinViewModel(private val pinStore: PinStore) : ViewModel() {
     fun clear() { _state.value = PinUiState() }
 }
 
+data class ChangePinUiState(
+    val currentPin: String = "",
+    val newPin: String = "",
+    val confirmation: String = "",
+    val submitting: Boolean = false,
+    val saved: Boolean = false,
+    val errorMessage: String? = null,
+) {
+    val canSubmit: Boolean
+        get() = currentPin.length == 4 && newPin.length == 4 && confirmation.length == 4 && !submitting
+}
+
+class ChangePinViewModel(private val pinStore: PinStore) : ViewModel() {
+    private val _state = MutableStateFlow(ChangePinUiState())
+    val state = _state.asStateFlow()
+
+    fun currentPin(value: String) = updatePin { copy(currentPin = value) }
+    fun newPin(value: String) = updatePin { copy(newPin = value) }
+    fun confirmation(value: String) = updatePin { copy(confirmation = value) }
+
+    fun save() {
+        val current = _state.value
+        if (current.submitting) return
+        val error = when {
+            current.currentPin.length != 4 || current.newPin.length != 4 || current.confirmation.length != 4 ->
+                "Ingresá los tres PIN de cuatro dígitos."
+            current.newPin != current.confirmation -> "El PIN nuevo y su confirmación no coinciden."
+            current.newPin == current.currentPin -> "El PIN nuevo debe ser diferente del actual."
+            else -> null
+        }
+        if (error != null) {
+            _state.value = current.copy(saved = false, errorMessage = error)
+            return
+        }
+        _state.value = current.copy(submitting = true, saved = false, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                if (!pinStore.verify(current.currentPin)) {
+                    _state.value = current.copy(currentPin = "", errorMessage = "El PIN actual no es correcto.")
+                    return@launch
+                }
+                pinStore.save(current.newPin)
+                _state.value = ChangePinUiState(saved = true)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _state.value = current.copy(submitting = false, saved = false, errorMessage = "No pudimos cambiar el PIN. Intentá nuevamente.")
+            }
+        }
+    }
+
+    private fun updatePin(transform: ChangePinUiState.() -> ChangePinUiState) {
+        _state.update { state ->
+            val transformed = state.transform()
+            transformed.copy(
+                currentPin = transformed.currentPin.filter(Char::isDigit).take(4),
+                newPin = transformed.newPin.filter(Char::isDigit).take(4),
+                confirmation = transformed.confirmation.filter(Char::isDigit).take(4),
+                saved = false,
+                errorMessage = null,
+            )
+        }
+    }
+}
+
 class DeviceModeViewModel(private val repository: DeviceSessionRepository) : ViewModel() {
     fun select(mode: DeviceMode, onSelected: () -> Unit) = viewModelScope.launch { repository.setMode(mode); onSelected() }
 }
@@ -736,18 +801,9 @@ data class AdultNightTabUiState(
 data class AnalysisFactorUiModel(val icon: String, val title: String, val description: String)
 data class BehaviorComparisonUiModel(val label: String, val value: String, val detail: String? = null)
 data class AdultAttentionTabUiState(
-    val factors: List<AnalysisFactorUiModel> = listOf(
-        AnalysisFactorUiModel("📈", "Tiempo de uso", "Se observó un aumento respecto de períodos anteriores."),
-        AnalysisFactorUiModel("📱", "Frecuencia", "Se registraron más sesiones respecto de su comportamiento habitual."),
-        AnalysisFactorUiModel("🌙", "Horario", "Se registró actividad posterior al horario habitual de acostarse."),
-        AnalysisFactorUiModel("🎮", "Categorías", "La distribución entre categorías se mantuvo similar a períodos anteriores."),
-    ),
-    val comparisons: List<BehaviorComparisonUiModel> = listOf(
-        BehaviorComparisonUiModel("Tiempo de uso", "+28 %"),
-        BehaviorComparisonUiModel("Sesiones", "+18 %"),
-        BehaviorComparisonUiModel("Uso nocturno", "Mayor"),
-        BehaviorComparisonUiModel("Entretenimiento", "Similar"),
-    ),
+    val factors: List<AnalysisFactorUiModel> = emptyList(),
+    val comparisons: List<BehaviorComparisonUiModel> = emptyList(),
+    val informationMessage: String? = "Todavía no hay información suficiente para identificar cambios en los hábitos de uso.",
 )
 data class AdultDashboardUiState(
     val profile: Profile = Profile("", "🦊", 9),
@@ -807,6 +863,7 @@ internal fun dashboardDemoAttentionState(
                 "+${rest.difference} min (+${rest.percentage} %)",
             ),
         ),
+        informationMessage = null,
     )
 }
 

@@ -36,6 +36,11 @@ data class ReconstructedAppUsage(
     val totalMillis: Long get() = intervals.sumOf { it.durationMillis }
 }
 
+data class AppUsageReconstruction(
+    val applications: List<ReconstructedAppUsage>,
+    val status: com.juan.habitos.domain.model.UsageMetricStatus,
+)
+
 data class UsageDiagnosticSummary(
     val totalForegroundMillis: Long,
     val eventForegroundMillis: Long?,

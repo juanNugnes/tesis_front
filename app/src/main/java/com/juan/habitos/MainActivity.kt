@@ -9,7 +9,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -39,6 +42,7 @@ internal const val PREFERENCES_REAUTH_ENTRY_KEY = "preferencesReauthEntry"
 internal const val PREFERENCES_REAUTHENTICATED_KEY = "preferencesReauthenticated"
 internal const val DEVICE_PROFILE_LINK_ROUTE = "deviceProfileLink"
 internal const val SAME_DEVICE_MONITORING_ROUTE = "sameDeviceMonitoring"
+internal const val CHANGE_PIN_ROUTE = "changePin"
 
 internal fun childEntryRoute(profileId: String?, onboardingComplete: Boolean): String = when {
     profileId == null -> CHILD_PROFILE_SETUP_ROUTE
@@ -126,7 +130,19 @@ private inline fun <reified T : ViewModel> factory(crossinline create: () -> T) 
         composable("adultLink") { val vm: LinkDeviceViewModel = viewModel(factory = factory { LinkDeviceViewModel(app.linkRepository) }); val state by vm.state.collectAsStateWithLifecycle(); LaunchedEffect(state.authenticationRequired) { if (state.authenticationRequired) nav.navigate("adultAuth") { popUpTo("adultLink") { inclusive = true } } }; val openPanel: (com.juan.habitos.domain.model.Profile) -> Unit = { profile -> vm.open(profile) { nav.navigate("adult", adultPanelNavigationOptions()) }; Unit }; AdultLinkProfileScreen(state, vm::code, vm::find, { vm.confirm { nav.navigate("adult", adultPanelNavigationOptions()) } }, openPanel) }
         composable("profile") { val vm: ProfileViewModel = viewModel(factory = factory { ProfileViewModel(app.profileRepository, app.deviceRepository) }); val state by vm.state.collectAsStateWithLifecycle(); ProfileScreen(state, vm::setName, vm::selectAvatar, vm::selectAge, vm::toggleSchoolSchedule, vm::sleepStart, vm::sleepEnd) { if (BuildConfig.DEMO_MODE) vm.save { nav.navigate("createPin") } else vm.create { nav.navigate("createPin") } } }
         composable("createPin") { val vm: PinViewModel = viewModel(factory = factory { PinViewModel(app.pinStore) }); val state by vm.state.collectAsStateWithLifecycle(); CreatePinScreen(state, { vm.digit(it, true) { nav.navigate("permissions") } }, vm::delete) }
-        composable("permissions") { var granted by rememberSaveable { mutableStateOf(emptySet<Int>()) }; val manager = remember { AndroidPermissionManager(app) }; PermissionsScreen(granted, { index -> manager.request(index); granted = granted + index }, { nav.navigate("preferencesIntro") }) }
+        composable("permissions") {
+            val manager = remember { AndroidPermissionManager(app) }
+            var granted by remember { mutableStateOf(manager.grantedPermissions()) }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, manager) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) granted = manager.grantedPermissions()
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+            PermissionsScreen(granted, manager::request, { nav.navigate("preferencesIntro") })
+        }
         composable("preferencesIntro") { val profile by app.profileRepository.profile.collectAsStateWithLifecycle(initialValue = null); PreferencesOnboardingIntro(profile?.name.orEmpty(), { nav.navigate("preferencesOnboarding") }, { scope.launch { app.profileRepository.completeOnboarding(); nav.navigate("child") { popUpTo("profile") { inclusive = true } } } }) }
         composable("preferencesOnboarding") { val vm: ChildPreferencesViewModel = viewModel(factory = factory { ChildPreferencesViewModel(app.childPreferencesRepository, app.profileRepository, BuildConfig.DEMO_MODE) }); val state by vm.state.collectAsStateWithLifecycle(); ChildPreferencesScreen(state, vm::toggleInterest, vm::omitConsiderations, vm::selectNoConsiderations, vm::toggleConsideration, vm::considerationDuration, vm::considerationValidUntil, vm::toggleRestriction, vm::notes, { vm.save { scope.launch { app.profileRepository.completeOnboarding(); nav.navigate("child") { popUpTo("profile") { inclusive = true } } } } }, { nav.popBackStack() }, onSimulatedScreenHabits = vm::simulateScreenHabits) }
         composable("child") { entry ->
@@ -264,10 +280,24 @@ private inline fun <reified T : ViewModel> factory(crossinline create: () -> T) 
                         null -> null
                     },
                     onAdultLinkCode = if (session.mode == DeviceMode.CHILD) ({ nav.navigate("adultProfileLinkCode") }) else null,
+                    onChangePin = { nav.navigate(CHANGE_PIN_ROUTE) },
                     onUsageDiagnostics = null, // Hidden in the MVP UI, including DEBUG builds.
                     onBack = { nav.popBackStack() },
                 )
             }
+        }
+        composable(CHANGE_PIN_ROUTE) {
+            val vm: ChangePinViewModel = viewModel(factory = factory { ChangePinViewModel(app.pinStore) })
+            val state by vm.state.collectAsStateWithLifecycle()
+            ChangePinScreen(
+                state = state,
+                onCurrentPin = vm::currentPin,
+                onNewPin = vm::newPin,
+                onConfirmation = vm::confirmation,
+                onSave = vm::save,
+                onSaved = { nav.popBackStack() },
+                onBack = { nav.popBackStack() },
+            )
         }
         composable("adultProfileLinkCode") { val vm: AdultProfileLinkCodeViewModel = viewModel(factory = factory { AdultProfileLinkCodeViewModel(app.deviceRepository) }); val state by vm.state.collectAsStateWithLifecycle(); AdultProfileLinkCodeScreen(state, vm::generate) { nav.popBackStack() } }
         composable(EDIT_PROFILE_ROUTE) {

@@ -372,6 +372,9 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
         item { AdultMessagesSection(messages, onRetryMessages, onMessagesSignIn, focusedMessageId, focusedVersion) }
         item {
             AdultSectionCard("Patrones observados") {
+                state.informationMessage?.let { message ->
+                    Text(message, color = Color(0xFFCBD5E1), fontSize = 14.sp, lineHeight = 20.sp)
+                }
                 state.factors.forEach { factor ->
                     Row(verticalAlignment = Alignment.Top) {
                         Text(factor.icon, fontSize = 22.sp)
@@ -381,7 +384,7 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
                 }
             }
         }
-        item {
+        if (state.comparisons.isNotEmpty()) item {
             AdultSectionCard("Comparación con su comportamiento habitual") {
                 state.comparisons.forEachIndexed { index, comparison ->
                     Surface(

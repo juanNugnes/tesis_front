@@ -32,8 +32,8 @@ automáticos. Demo usa un repositorio vacío independiente e indica demostració
 
 ## Prueba física por USB
 
-La APK de validación se compila con `-PdemoMode=false`
-y `-PapiBaseUrl=http://127.0.0.1:8000/`.
+La APK de validación se compila con `-PdemoMode=false`,
+`-PbackendEnvironment=custom` y `-PapiBaseUrl=http://127.0.0.1:8000/`.
 
 1. Mantener el backend accesible en el puerto 8000 del equipo.
 2. Conectar el teléfono con depuración USB y ejecutar `adb reverse tcp:8000 tcp:8000`.
@@ -47,7 +47,7 @@ y `-PapiBaseUrl=http://127.0.0.1:8000/`.
 9. Desconectar la red o el túnel y actualizar; comprobar error y reintento.
 
 El túnel USB debe restablecerse tras desconectar el teléfono. Para usar Wi-Fi,
-compilar con `-PapiBaseUrl=http://<IP-del-equipo>:8000/` accesible desde esa red.
+compilar con `-PbackendEnvironment=custom -PapiBaseUrl=http://<IP-del-equipo>:8000/` accesible desde esa red.
 La URL de Analytics nunca se configura en Android.
 
 ## Pruebas y límites

@@ -103,6 +103,30 @@ class AggregatedUsageSnapshotMapperTest {
         assertEquals("CAPTURE_ERROR", snapshot.metricStatuses.applications)
     }
 
+    @Test fun `absence of lifecycle evidence remains unavailable and is never measured zero`() {
+        val snapshot = AggregatedUsageSnapshotMapper.map(
+            AndroidAggregateEvidence(
+                applications = null,
+                events = emptyList(),
+                nightForegroundMillis = null,
+                nightFailureStatus = UsageMetricStatus.UNAVAILABLE,
+                applicationStatus = UsageMetricStatus.UNAVAILABLE,
+                sessionAnalysis = DeviceSessionAnalysis(emptyList(), emptyList()),
+            ),
+            profile,
+            Instant.parse("2026-10-16T20:00:00Z"),
+            zone,
+            "snapshot-unavailable",
+        )
+
+        assertNull(snapshot.totalUsageMinutes)
+        assertNull(snapshot.nightUsageMinutes)
+        assertNull(snapshot.sessionCount)
+        assertEquals("UNAVAILABLE", snapshot.metricStatuses.totalUsageMinutes)
+        assertEquals("UNAVAILABLE", snapshot.metricStatuses.nightUsageMinutes)
+        assertEquals("UNAVAILABLE", snapshot.metricStatuses.sessionCount)
+    }
+
     @Test fun `incomplete session evidence is marked partial per metric`() {
         val snapshot = AggregatedUsageSnapshotMapper.map(
             AndroidAggregateEvidence(
@@ -118,7 +142,7 @@ class AggregatedUsageSnapshotMapperTest {
 
         assertEquals("INCOMPLETE", snapshot.metricStatuses.sessionCount)
         assertEquals("INCOMPLETE", snapshot.metricStatuses.maxSessionMinutes)
-        assertEquals(0, snapshot.sessionCount)
+        assertNull(snapshot.sessionCount)
         assertEquals("PARTIAL", snapshot.coverageStatus)
     }
 
@@ -157,7 +181,7 @@ class AggregatedUsageSnapshotMapperTest {
 
         assertEquals("2026-10-16T06:42:00-03:00", snapshot.lastNightActivityAt)
         assertEquals("MEASURED", snapshot.metricStatuses.lastNightActivityAt)
-        assertEquals("android-collector-1.1", snapshot.calculationVersion)
+        assertEquals("android-collector-1.2", snapshot.calculationVersion)
     }
 
     @Test fun `open nighttime application is incomplete and never receives a synthetic timestamp`() {

@@ -92,7 +92,7 @@ private fun coordinator(
     store: MemoryPendingUsageStore = MemoryPendingUsageStore(),
     now: () -> Long = { Instant.parse("2026-10-16T20:00:00Z").toEpochMilli() },
     permission: () -> Boolean = { true },
-    paused: suspend () -> Unit = {},
+    paused: suspend (UsageAuthorizationBlockReason) -> Unit = {},
 ) = UsageSyncCoordinator(
     profiles, credentials, collector, permission, api,
     FixedUsageAuthorization(RequestPrincipal.DEVICE), store, now, onAutomaticPause = paused,
@@ -153,6 +153,174 @@ class UsageRepositoriesTest {
         assertEquals(2, sent.size)
         assertEquals(sent[0], sent[1])
         assertTrue(store.load("profile-1").entries.isEmpty())
+    }
+
+    @Test fun `remote consent reconciliation replays exact blocked snapshot and resumes queue`() = runTest {
+        val store = MemoryPendingUsageStore()
+        val credentials = UsageTestCredentialStore("device-token")
+        val sent = mutableListOf<UsageSnapshotRequest>()
+        var authorized = false
+        val api = usageApi { name, args ->
+            if (name != "postUsageSnapshot") error("Unexpected $name")
+            sent += args[2] as UsageSnapshotRequest
+            if (!authorized) throw httpFailure(403, "monitoring consent required")
+            UsageWriteResultDto("created", read())
+        }
+        val sync = coordinator(
+            credentials = credentials,
+            collector = UsageSnapshotCollector { _, _ -> request("stable-snapshot") },
+            api = api,
+            store = store,
+        )
+
+        assertEquals(UsageSyncStatus.AUTHORIZATION_PAUSED, sync.synchronize().status)
+        authorized = true
+        assertEquals(UsageSyncStatus.SYNCED, sync.reconcileMonitoringAuthorization("profile-1", "device-token").status)
+
+        assertEquals(2, sent.size)
+        assertEquals(sent[0], sent[1])
+        assertTrue(store.load("profile-1").entries.isEmpty())
+    }
+
+    @Test fun `uncertain remote consent check leaves original snapshot blocked`() = runTest {
+        val store = MemoryPendingUsageStore()
+        val credentials = UsageTestCredentialStore("device-token")
+        var first = true
+        val api = usageApi { name, _ ->
+            if (name != "postUsageSnapshot") error("Unexpected $name")
+            if (first) {
+                first = false
+                throw httpFailure(403, "monitoring consent required")
+            }
+            throw IOException("offline")
+        }
+        val sync = coordinator(
+            credentials = credentials,
+            collector = UsageSnapshotCollector { _, _ -> request("stable-snapshot") },
+            api = api,
+            store = store,
+        )
+        sync.synchronize()
+
+        val outcome = sync.reconcileMonitoringAuthorization("profile-1", "device-token")
+
+        assertEquals(UsageSyncStatus.RETRYABLE_FAILURE, outcome.status)
+        val entry = store.load("profile-1").entries.single()
+        assertEquals(UsageQueueEntryState.AUTHORIZATION_BLOCKED, entry.state)
+        assertEquals(UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED, entry.authorizationBlockReason)
+        assertEquals("stable-snapshot", entry.request.snapshotId)
+    }
+
+    @Test fun `conflict does not confirm remote consent or resume blocked queue`() = runTest {
+        val store = MemoryPendingUsageStore()
+        val credentials = UsageTestCredentialStore("device-token")
+        var calls = 0
+        val api = usageApi { name, _ ->
+            if (name != "postUsageSnapshot") error("Unexpected $name")
+            calls++
+            if (calls == 1) throw httpFailure(403, "monitoring consent required")
+            throw httpFailure(409, "snapshot_conflict")
+        }
+        val sync = coordinator(
+            credentials = credentials,
+            collector = UsageSnapshotCollector { _, _ -> request("stable-snapshot") },
+            api = api,
+            store = store,
+        )
+        sync.synchronize()
+
+        val reconciliation = sync.reconcileMonitoringAuthorization("profile-1", "device-token")
+        val ordinaryRun = sync.synchronize()
+
+        assertEquals(UsageSyncStatus.AUTHORIZATION_PAUSED, reconciliation.status)
+        assertEquals(UsageSyncStatus.AUTHORIZATION_PAUSED, ordinaryRun.status)
+        assertEquals(2, calls)
+        val entry = store.load("profile-1").entries.single()
+        assertEquals(UsageQueueEntryState.AUTHORIZATION_BLOCKED, entry.state)
+        assertEquals(UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED, entry.authorizationBlockReason)
+        assertEquals(UsageConflictCode.SNAPSHOT_CONFLICT, entry.conflictCode)
+        assertEquals("stable-snapshot", entry.request.snapshotId)
+    }
+
+    @Test fun `permanent rejection is preserved and isolated while later snapshots continue`() = runTest {
+        val store = MemoryPendingUsageStore()
+        val rejected = PendingUsageSnapshot("profile-1", request("invalid", "2026-10-16T18:00:00Z"))
+        val valid = PendingUsageSnapshot("profile-1", request("valid", "2026-10-16T19:00:00Z"))
+        store.values["profile-1"] = UsageSnapshotQueue(
+            entries = listOf(rejected, valid),
+            lastCaptureAtEpochMillis = Instant.parse("2026-10-16T20:00:00Z").toEpochMilli(),
+            lastSnapshot = valid.request,
+        )
+        val sent = mutableListOf<UsageSnapshotRequest>()
+        val api = usageApi { name, args ->
+            if (name != "postUsageSnapshot") error("Unexpected $name")
+            val payload = args[2] as UsageSnapshotRequest
+            sent += payload
+            if (payload.snapshotId == "invalid") throw httpFailure(422, "invalid snapshot")
+            UsageWriteResultDto("created", read())
+        }
+
+        val outcome = coordinator(
+            collector = UsageSnapshotCollector { _, _ -> error("capture must not run") },
+            api = api,
+            store = store,
+        ).synchronize()
+
+        assertEquals(UsageSyncStatus.PERMANENT_FAILURE, outcome.status)
+        assertEquals(listOf(rejected.request, valid.request), sent)
+        val retained = store.load("profile-1").entries.single()
+        assertEquals(rejected.request, retained.request)
+        assertEquals(UsageQueueEntryState.QUARANTINED, retained.state)
+        assertEquals(422, retained.permanentHttpCode)
+        assertEquals(0, store.load("profile-1").pendingCount)
+        assertEquals(1, store.load("profile-1").quarantinedCount)
+    }
+
+    @Test fun `rate limit remains retryable and does not quarantine evidence`() = runTest {
+        val store = MemoryPendingUsageStore()
+        val original = request("rate-limited")
+        val outcome = coordinator(
+            collector = UsageSnapshotCollector { _, _ -> original },
+            api = usageApi { name, _ ->
+                if (name == "postUsageSnapshot") throw httpFailure(429, "rate limited")
+                error("Unexpected $name")
+            },
+            store = store,
+        ).synchronize()
+
+        assertEquals(UsageSyncStatus.RETRYABLE_FAILURE, outcome.status)
+        val retained = store.load("profile-1").entries.single()
+        assertEquals(original, retained.request)
+        assertEquals(UsageQueueEntryState.PENDING, retained.state)
+        assertNull(retained.permanentHttpCode)
+    }
+
+    @Test fun `quarantined evidence does not consume active queue capacity`() = runTest {
+        val store = MemoryPendingUsageStore()
+        val quarantined = (1..UsageSyncCoordinator.MAX_QUEUE_ENTRIES).map { index ->
+            PendingUsageSnapshot(
+                "profile-1",
+                request("rejected-$index", Instant.parse("2026-10-14T00:00:00Z").plusSeconds(index * 3_600L).toString()),
+                state = UsageQueueEntryState.QUARANTINED,
+                permanentHttpCode = 422,
+            )
+        }
+        store.values["profile-1"] = UsageSnapshotQueue(entries = quarantined)
+        val sent = mutableListOf<String>()
+        val sync = coordinator(
+            collector = UsageSnapshotCollector { _, _ -> request("new-snapshot") },
+            api = usageApi { name, args ->
+                if (name != "postUsageSnapshot") error("Unexpected $name")
+                sent += (args[2] as UsageSnapshotRequest).snapshotId
+                UsageWriteResultDto("created", read())
+            },
+            store = store,
+        )
+
+        assertEquals(UsageSyncStatus.SYNCED, sync.synchronize().status)
+        assertEquals(listOf("new-snapshot"), sent)
+        assertEquals(UsageSyncCoordinator.MAX_QUEUE_ENTRIES, store.load("profile-1").entries.size)
+        assertTrue(store.load("profile-1").entries.all { it.state == UsageQueueEntryState.QUARANTINED })
     }
 
     @Test fun `FIFO conflicts quarantine only affected snapshots and later entries continue`() = runTest {
