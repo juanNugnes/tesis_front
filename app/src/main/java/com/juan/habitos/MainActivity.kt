@@ -28,6 +28,7 @@ import com.juan.habitos.ui.child.*
 import com.juan.habitos.ui.onboarding.*
 import com.juan.habitos.ui.state.*
 import com.juan.habitos.ui.theme.AppTheme
+import com.juan.habitos.ui.components.ModeraStartupScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -98,7 +99,11 @@ private inline fun <reified T : ViewModel> factory(crossinline create: () -> T) 
             else -> "deviceMode"
         }
     }
-    val startRoute = start ?: return
+    val startRoute = start
+    if (startRoute == null) {
+        ModeraStartupScreen()
+        return
+    }
     val nav = rememberNavController()
     NavHost(nav, startRoute) {
         composable("deviceMode") { val vm: DeviceModeViewModel = viewModel(factory = factory { DeviceModeViewModel(app.deviceSessionRepository) }); DeviceModeSelectionScreen { mode -> vm.select(mode) { nav.navigate(if (mode == DeviceMode.CHILD) CHILD_PROFILE_SETUP_ROUTE else "adultAuth") } } }

@@ -11,7 +11,7 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
-    <application android:name=".HabitosApplication" android:allowBackup="false" android:label="Moderá" android:theme="@style/Theme.Habitos">
+    <application android:name=".HabitosApplication" android:allowBackup="false" android:icon="@drawable/modera_logo" android:label="Moderá" android:theme="@style/Theme.Habitos">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

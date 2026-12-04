@@ -1,0 +1,8 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Keep the complete mark inside Android 12's circular splash safe area. -->
+    <item android:width="288dp" android:height="288dp">
+        <shape><solid android:color="@android:color/transparent" /></shape>
+    </item>
+    <item android:width="192dp" android:height="192dp" android:gravity="center"
+        android:drawable="@drawable/modera_logo" />
+</layer-list>
