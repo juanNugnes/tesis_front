@@ -11,6 +11,43 @@ import org.junit.Assert.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdultMessagesViewModelTest {
+    @Test fun `session changes refresh messages clear old data and retain real authorization failures`() = runTest(dispatcher) {
+        val credentials = TestAdultCredentialStore(null)
+        val authorization = AdultRequestAuthorization(credentials)
+        var forbidden = false
+        var calls = 0
+        val vm = AdultMessagesViewModel(Profiles(), AdultMessagesRepository {
+            calls++
+            authorization.execute {
+                if (forbidden) throw AdultAuthorizationException()
+                messageFixture()
+            }
+        }, adultCredentials = credentials)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.authenticationRequired)
+
+        credentials.saveAdultAccessToken("first-local-test-session")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.authenticationRequired)
+        assertNotNull(vm.state.value.history)
+        assertEquals(2, calls)
+        credentials.saveAdultAccessToken("first-local-test-session")
+        advanceUntilIdle()
+        assertEquals(2, calls)
+
+        credentials.clearAdultAuthentication()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.authenticationRequired)
+        assertNull(vm.state.value.history)
+        forbidden = true
+        credentials.saveAdultAccessToken("other-local-test-session")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.authenticationRequired)
+        assertTrue(vm.state.value.error!!.contains("autorización"))
+        assertNull(vm.state.value.history)
+        assertEquals(4, calls)
+    }
+
     private val dispatcher = StandardTestDispatcher()
     @Before fun setup() { Dispatchers.setMain(dispatcher) }
     @After fun teardown() { Dispatchers.resetMain() }

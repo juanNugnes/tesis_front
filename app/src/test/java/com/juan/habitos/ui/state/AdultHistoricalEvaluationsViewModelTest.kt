@@ -7,6 +7,8 @@ import com.juan.habitos.domain.model.Profile
 import com.juan.habitos.domain.repository.AdultAuthenticationRequiredException
 import com.juan.habitos.domain.repository.AdultAuthorizationException
 import com.juan.habitos.domain.repository.ProfileRepository
+import com.juan.habitos.data.remote.TestAdultCredentialStore
+import com.juan.habitos.data.remote.AdultRequestAuthorization
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +28,53 @@ import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdultHistoricalEvaluationsViewModelTest {
+    @Test fun `switching credentials discards old C1 results when the new adult lacks permission`() = runTest(dispatcher) {
+        val credentials = TestAdultCredentialStore("first-local-test-session")
+        val authorization = AdultRequestAuthorization(credentials)
+        var forbidden = false
+        val vm = AdultHistoricalEvaluationsViewModel(Profiles(), AdultHistoricalEvaluationsRepository {
+            authorization.execute {
+                if (forbidden) throw AdultAuthorizationException()
+                listOf(AdultHistoricalSubmissionDto("2026-11-20", "PROCESSED", AdultHistoricalEvaluationDto("NO_CHANGE")))
+            }
+        }, adultCredentials = credentials)
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.items.size)
+        forbidden = true
+        credentials.saveAdultAccessToken("other-local-test-session")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.items.isEmpty())
+        assertFalse(vm.state.value.loaded)
+        assertTrue(vm.state.value.forbidden)
+    }
+
+    @Test fun `new session rechecks C1 and retains an authentication error when authorization still fails`() = runTest(dispatcher) {
+        val credentials = TestAdultCredentialStore(null)
+        val authorization = AdultRequestAuthorization(credentials)
+        var reject = true
+        var calls = 0
+        val vm = AdultHistoricalEvaluationsViewModel(Profiles(), AdultHistoricalEvaluationsRepository {
+            calls++
+            authorization.execute {
+                if (reject) throw AdultAuthenticationRequiredException()
+                emptyList()
+            }
+        }, adultCredentials = credentials)
+        advanceUntilIdle()
+        credentials.saveAdultAccessToken("rejected-local-test-session")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.authenticationRequired)
+        assertFalse(vm.state.value.loaded)
+
+        reject = false
+        credentials.saveAdultAccessToken("accepted-local-test-session")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.authenticationRequired)
+        assertTrue(vm.state.value.loaded)
+        assertEquals("profile-one", vm.state.value.profileId)
+        assertEquals(3, calls)
+    }
+
     private val dispatcher = StandardTestDispatcher()
 
     @Before fun setup() = Dispatchers.setMain(dispatcher)

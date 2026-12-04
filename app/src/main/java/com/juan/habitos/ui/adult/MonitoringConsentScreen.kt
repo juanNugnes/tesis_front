@@ -136,7 +136,7 @@ fun MonitoringConsentScreen(
         AlertDialog(
             onDismissRequest = onCancelRevoke,
             title = { Text("Desactivar monitoreo") },
-            text = { Text("¿Querés revocar este consentimiento? El backend no admitirá nuevas métricas si el perfil queda sin otra autorización vigente. Los registros anteriores no se eliminan automáticamente.") },
+            text = { Text("¿Querés revocar este consentimiento? Moderá dejará de recibir nuevas mediciones si no queda otra autorización vigente para este perfil. Los registros anteriores se conservarán.") },
             confirmButton = {
                 TextButton(onConfirmRevoke, enabled = !state.submitting) {
                     Text(if (state.submitting) "Desactivando…" else "Revocar")
@@ -152,6 +152,9 @@ fun MonitoringConsentScreen(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Información actual del MVP. No reemplaza ni renueva un consentimiento que ya esté activo.")
+                    state.consent?.let { consent ->
+                        Text("Último aviso aceptado: versión ${consent.privacyNoticeVersion}")
+                    }
                     monitoringNoticeDetails.forEach { section ->
                         Text(section.title, fontWeight = FontWeight.Bold)
                         Text(section.body)
@@ -168,7 +171,6 @@ fun MonitoringConsentScreen(
         border = BorderStroke(1.dp, AppColors.Divider), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Información sobre el monitoreo", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Text("Aviso para nuevas autorizaciones: versión $PRIVACY_NOTICE_VERSION", color = Color(0xFF94A3B8), fontSize = 13.sp)
             monitoringNoticeSummary.forEach { section -> StatusText(section.title, section.body) }
             TextButton(onShowInformation, Modifier.fillMaxWidth()) { Text("Ver información sobre el tratamiento de datos", color = AppColors.PurpleSoft) }
         }
@@ -191,14 +193,12 @@ private fun ConsentStatusCard(
             when {
                 state.monitoringEnabled -> {
                     StatusText("Monitoreo habilitado", "El consentimiento está activo y el perfil puede recibir información de uso del dispositivo.")
-                    Text("Aviso de privacidad aceptado: versión ${state.consent?.privacyNoticeVersion}", color = Color(0xFF94A3B8), fontSize = 13.sp)
                     OutlinedButton(onRequestRevoke, Modifier.fillMaxWidth().height(50.dp), enabled = state.canRevoke) {
                         Text("Revocar consentimiento")
                     }
                 }
                 state.monitoringRevoked -> {
-                    StatusText("Monitoreo desactivado", "Este consentimiento fue revocado. Los registros anteriores se conservan; el backend requiere una autorización vigente para admitir nuevas métricas.")
-                    Text("Último aviso aceptado: versión ${state.consent?.privacyNoticeVersion}", color = Color(0xFF94A3B8), fontSize = 13.sp)
+                    StatusText("Monitoreo desactivado", "Este consentimiento fue revocado. Los registros anteriores se conservan. Para recibir nuevas mediciones, el perfil necesita una autorización vigente.")
                 }
                 state.verificationMissing -> {
                     StatusText("Verificación pendiente", "La verificación de la persona adulta todavía no está registrada. Para el MVP, contactá al equipo responsable para completar el procedimiento manual.")
@@ -215,7 +215,6 @@ private fun ConsentStatusCard(
                 else -> StatusText("Monitoreo no disponible", "No pudimos determinar si el monitoreo puede habilitarse.")
             }
             if (!state.monitoringEnabled && state.verificationStatus == RepresentativeVerificationStatus.APPROVED && !state.verificationMissing) {
-                Text("Nueva autorización: aviso versión $PRIVACY_NOTICE_VERSION", color = Color(0xFF94A3B8), fontSize = 13.sp)
                 Row(
                     Modifier.fillMaxWidth().toggleable(value = state.explicitlyAccepted, enabled = state.canAcceptNotice,
                         role = Role.Checkbox, onValueChange = onAcceptanceChanged).padding(vertical = 8.dp),

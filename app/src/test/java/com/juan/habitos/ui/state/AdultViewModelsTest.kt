@@ -1,14 +1,18 @@
 package com.juan.habitos.ui.state
 
 import com.juan.habitos.data.mock.MockAuthRepository
+import com.juan.habitos.data.remote.AdultRequestAuthorization
+import com.juan.habitos.data.remote.TestAdultCredentialStore
 import com.juan.habitos.domain.model.*
 import com.juan.habitos.domain.repository.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -50,7 +54,9 @@ private class AdultVmLinkRepository : LinkRepository {
     var claimFailure: Exception? = null
     var claimCode: String? = null
     var linkedProfile: Profile? = null
-    override suspend fun profiles() = listedProfiles
+    var listFailure: Exception? = null
+    var listCalls = 0
+    override suspend fun profiles(): List<Profile> { listCalls++; listFailure?.let { throw it }; return listedProfiles }
     override suspend fun findProfile(code: String): Profile? { claimCode = code; claimFailure?.let { throw it }; return claimedProfile }
     override suspend fun link(profile: Profile) { linkedProfile = profile }
 }
@@ -82,6 +88,114 @@ class AdultViewModelsTest {
     private val dispatcher = StandardTestDispatcher()
     @Before fun setup() { Dispatchers.setMain(dispatcher) }
     @After fun tearDown() { Dispatchers.resetMain() }
+
+    @Test fun `adult entry loads all linked profiles without requesting or using a link code`() = runTest(dispatcher) {
+        val profiles = listOf(Profile("Primero", "fox", 9, id = "one"), Profile("Segundo", "frog", 8, id = "two"))
+        val repository = AdultVmLinkRepository().apply { listedProfiles = profiles }
+        val vm = LinkDeviceViewModel(repository)
+        advanceUntilIdle()
+        assertEquals(profiles, vm.state.value.profiles)
+        assertTrue(vm.state.value.loaded)
+        assertFalse(vm.state.value.showEmptyProfiles)
+        assertNull(repository.claimCode)
+        assertNull(repository.linkedProfile)
+        assertEquals(1, repository.listCalls)
+    }
+
+    @Test fun `failed list request is not an empty account and retries without linking`() = runTest(dispatcher) {
+        val repository = AdultVmLinkRepository().apply { listFailure = java.io.IOException("offline") }
+        val vm = LinkDeviceViewModel(repository)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loaded)
+        assertFalse(vm.state.value.showEmptyProfiles)
+        assertNotNull(vm.state.value.profilesErrorMessage)
+        assertFalse(vm.state.value.authenticationRequired)
+        repository.listFailure = null
+        repository.listedProfiles = listOf(Profile("Existente", "fox", 9, id = "one"))
+        vm.refreshProfiles(); advanceUntilIdle()
+        assertEquals(repository.listedProfiles, vm.state.value.profiles)
+        assertNull(vm.state.value.profilesErrorMessage)
+        assertEquals(2, repository.listCalls)
+        assertNull(repository.claimCode)
+    }
+
+    @Test fun `empty notice is displayed only after a successful empty query`() = runTest(dispatcher) {
+        val vm = LinkDeviceViewModel(AdultVmLinkRepository())
+        assertFalse(vm.state.value.showEmptyProfiles)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.showEmptyProfiles)
+        assertFalse(vm.state.value.copy(loading = true).showEmptyProfiles)
+        assertFalse(vm.state.value.copy(profilesErrorMessage = "Error").showEmptyProfiles)
+        assertFalse(vm.state.value.copy(authenticationRequired = true).showEmptyProfiles)
+    }
+
+    @Test fun `new adult credentials reload the same list and discard profiles from the previous session`() = runTest(dispatcher) {
+        val credentials = TestAdultCredentialStore(null)
+        val authorization = AdultRequestAuthorization(credentials)
+        val repository = AdultVmLinkRepository().apply { listedProfiles = listOf(Profile("Actual", "fox", 9, id = "one")) }
+        val guarded = object : LinkRepository by repository {
+            override suspend fun profiles(): List<Profile> = authorization.execute { repository.profiles() }
+        }
+        val vm = LinkDeviceViewModel(guarded, adultCredentials = credentials)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.authenticationRequired)
+        assertFalse(vm.state.value.showEmptyProfiles)
+        credentials.saveAdultAccessToken("first-local-test-session")
+        advanceUntilIdle()
+        assertEquals(repository.listedProfiles, vm.state.value.profiles)
+        assertFalse(vm.state.value.authenticationRequired)
+        credentials.clearAdultAuthentication()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.profiles.isEmpty())
+        repository.listedProfiles = listOf(Profile("Otro", "frog", 8, id = "two"))
+        credentials.saveAdultAccessToken("other-local-test-session")
+        advanceUntilIdle()
+        assertEquals(repository.listedProfiles, vm.state.value.profiles)
+        assertNull(repository.claimCode)
+        assertNull(repository.linkedProfile)
+    }
+
+    @Test fun `editing code during a slow initial GET never repeats that request`() = runTest(dispatcher) {
+        val pending = CompletableDeferred<List<Profile>>()
+        var reads = 0
+        val repository = object : LinkRepository {
+            override suspend fun profiles(): List<Profile> { reads++; return pending.await() }
+            override suspend fun findProfile(code: String): Profile? = error("Must not link")
+            override suspend fun link(profile: Profile) = error("Must not select")
+        }
+        val vm = LinkDeviceViewModel(repository)
+        runCurrent()
+        assertTrue(vm.state.value.loading)
+        assertFalse(vm.state.value.showEmptyProfiles)
+        vm.code("123456")
+        vm.refreshProfiles() // Resuming while loading must not duplicate the GET.
+        val profiles = listOf(Profile("Existente", "fox", 9, id = "one"))
+        pending.complete(profiles)
+        advanceUntilIdle()
+        assertEquals(1, reads)
+        assertEquals("123456", vm.state.value.code)
+        assertEquals(profiles, vm.state.value.profiles)
+    }
+
+    @Test fun `obsolete account request cannot replace the new sessions profiles`() = runTest(dispatcher) {
+        val credentials = TestAdultCredentialStore("old-local-test-session")
+        val pending = CompletableDeferred<List<Profile>>()
+        val profiles = listOf(Profile("Actual", "fox", 9, id = "new"))
+        var reads = 0
+        val repository = object : LinkRepository {
+            override suspend fun profiles(): List<Profile> = if (++reads == 1) pending.await() else profiles
+            override suspend fun findProfile(code: String): Profile? = error("Must not link")
+            override suspend fun link(profile: Profile) = error("Must not select")
+        }
+        val vm = LinkDeviceViewModel(repository, adultCredentials = credentials)
+        runCurrent()
+        credentials.saveAdultAccessToken("new-local-test-session")
+        advanceUntilIdle()
+        pending.complete(listOf(Profile("Anterior", "frog", 8, id = "old")))
+        advanceUntilIdle()
+        assertEquals(profiles, vm.state.value.profiles)
+        assertEquals(2, reads)
+    }
 
     @Test fun `real auth uses entered email and OTP and exposes dev code only when enabled`() = runTest(dispatcher) {
         val auth = AdultVmAuthRepository()

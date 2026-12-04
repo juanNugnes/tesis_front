@@ -62,13 +62,15 @@ class AdultMessagesViewModel(
     private val repository: AdultMessagesRepository,
     private val demo: Boolean = false,
     private val suppressRemoteForProfile: (Profile) -> Boolean = { false },
+    adultCredentials: AdultCredentialStore? = null,
 ) : ViewModel() {
     private val retries = MutableStateFlow(0)
     private val _state = MutableStateFlow(AdultMessagesUiState(demo = demo))
     val state = _state.asStateFlow()
     init {
         viewModelScope.launch {
-            combine(profiles.profile.distinctUntilChanged(), retries) { profile, _ -> profile }
+            combine(profiles.profile.distinctUntilChanged(), retries,
+                adultCredentials?.adultAccessToken?.distinctUntilChanged() ?: flowOf(null)) { profile, _, _ -> profile }
                 .collectLatest { profile ->
                     val id = profile?.id
                     _state.value = AdultMessagesUiState(profileId = id, loading = id != null, demo = demo)

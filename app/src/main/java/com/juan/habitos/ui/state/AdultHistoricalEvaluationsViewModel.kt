@@ -6,6 +6,7 @@ import com.juan.habitos.data.remote.AdultHistoricalEvaluationDto
 import com.juan.habitos.data.remote.AdultHistoricalEvaluationsRepository
 import com.juan.habitos.data.remote.AdultHistoricalSubmissionDto
 import com.juan.habitos.domain.repository.AdultAuthenticationRequiredException
+import com.juan.habitos.domain.repository.AdultCredentialStore
 import com.juan.habitos.domain.repository.AdultAuthorizationException
 import com.juan.habitos.domain.repository.ProfileRepository
 import java.time.LocalDate
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 data class HistoricalEvaluationItemUi(
@@ -81,6 +83,7 @@ private fun processedHistoricalEvaluationText(
 class AdultHistoricalEvaluationsViewModel(
     profiles: ProfileRepository,
     private val repository: AdultHistoricalEvaluationsRepository,
+    adultCredentials: AdultCredentialStore? = null,
 ) : ViewModel() {
     private val refreshes = MutableStateFlow(0)
     private val _state = MutableStateFlow(AdultHistoricalEvaluationsUiState())
@@ -88,15 +91,20 @@ class AdultHistoricalEvaluationsViewModel(
 
     init {
         viewModelScope.launch {
-            combine(profiles.profile.distinctUntilChanged(), refreshes) { profile, _ -> profile }
-                .collectLatest { profile ->
+            var previousCredential: String? = null
+            combine(profiles.profile.distinctUntilChanged(), refreshes,
+                adultCredentials?.adultAccessToken?.distinctUntilChanged() ?: flowOf(null)) { profile, _, credential -> profile to credential }
+                .collectLatest { (profile, credential) ->
+                    val credentialChanged = previousCredential != credential
+                    previousCredential = credential
                     val profileId = profile?.id
                     if (profileId == null) {
                         _state.value = AdultHistoricalEvaluationsUiState()
                         return@collectLatest
                     }
 
-                    val previous = _state.value.takeIf { it.profileId == profileId }
+                    // Connectivity retries may keep results, a different session may not.
+                    val previous = _state.value.takeIf { it.profileId == profileId && !credentialChanged }
                     _state.value = AdultHistoricalEvaluationsUiState(
                         profileId = profileId,
                         loading = previous?.loaded != true,

@@ -8,6 +8,7 @@ import com.juan.habitos.domain.model.DeviceSession
 import com.juan.habitos.domain.model.Profile
 import com.juan.habitos.domain.repository.AdultAuthenticationRequiredException
 import com.juan.habitos.domain.repository.AdultAuthorizationException
+import com.juan.habitos.domain.repository.AdultAuthorizationFailureReason
 import com.juan.habitos.domain.repository.AdultLinkException
 import com.juan.habitos.domain.repository.AdultLinkFailureReason
 import com.juan.habitos.domain.repository.DeviceSessionRepository
@@ -91,6 +92,31 @@ private fun profileDetail(id: String = "profile-1", alias: String = "Juana") = P
 private fun adultHttpException(code: Int) = HttpException(Response.error<Unit>(code, ResponseBody.create(MediaType.parse("application/json"), "{}")))
 
 class AdultRepositoriesTest {
+    @Test fun `403 reason is classified safely without clearing adult authentication`() = runTest {
+        val cases = mapOf(
+            """{"detail":"Monitoring authorization is not active"}""" to AdultAuthorizationFailureReason.MONITORING_NOT_ACTIVE,
+            """{"detail":"Verified profile access required"}""" to AdultAuthorizationFailureReason.VERIFIED_PROFILE_REQUIRED,
+            """{"detail":"Profile access denied"}""" to AdultAuthorizationFailureReason.PROFILE_ACCESS_DENIED,
+            """{"detail":"Unexpected"}""" to AdultAuthorizationFailureReason.UNKNOWN,
+            """{"detail":[{"msg":"invalid"}]}""" to AdultAuthorizationFailureReason.UNKNOWN,
+            "not json" to AdultAuthorizationFailureReason.UNKNOWN,
+        )
+        for ((body, reason) in cases) {
+            val store = AdultTestSessionStore("adult-jwt")
+            val api = AdultTestApi().apply {
+                meFailure = HttpException(Response.error<Unit>(403, ResponseBody.create(MediaType.parse("application/json"), body)))
+            }
+            try {
+                RemoteAdultAuthRepository(api, store).validateSession()
+                fail("Expected forbidden")
+            } catch (exception: AdultAuthorizationException) {
+                assertEquals(reason, exception.reason)
+            }
+            assertEquals("adult-jwt", store.adultAccessToken.value)
+            assertTrue(store.session.value.adultAuthenticated)
+        }
+    }
+
     @Test fun `OTP request and verify use entered values and persist real token`() = runTest {
         val api = AdultTestApi()
         val store = AdultTestSessionStore()

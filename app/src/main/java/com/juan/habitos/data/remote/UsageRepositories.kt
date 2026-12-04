@@ -456,7 +456,7 @@ internal fun aggregate(records: List<DailyUsageReadDto>, expectedDays: Int): Usa
             statuses, if (records.any { it.coverageStatus == "PARTIAL" }) UsageCoverageStatus.PARTIAL else UsageCoverageStatus.UNKNOWN,
             periodsUniform, records.sumOf(DailyUsageReadDto::sourceCount), when {
                 !periodsUniform -> "Las fuentes tienen períodos o métodos incompatibles; se muestra su detalle sin asumir uniformidad."
-                records.size < expectedDays -> "Faltan mediciones para completar el período."
+                records.size < expectedDays -> "Hay mediciones de ${records.size} de los $expectedDays días del período."
                 incomplete -> "La medición del período es parcial."
                 else -> null
             },

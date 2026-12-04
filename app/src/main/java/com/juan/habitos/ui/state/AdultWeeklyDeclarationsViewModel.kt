@@ -7,6 +7,7 @@ import com.juan.habitos.domain.model.WeeklyDeclarationDevice
 import com.juan.habitos.domain.model.WeeklyDeclarationDraft
 import com.juan.habitos.domain.repository.AdultAuthenticationRequiredException
 import com.juan.habitos.domain.repository.AdultAuthorizationException
+import com.juan.habitos.domain.repository.AdultAuthorizationFailureReason
 import com.juan.habitos.domain.repository.AdultWeeklyDeclarationRepository
 import java.time.Clock
 import java.time.Instant
@@ -58,6 +59,7 @@ data class WeeklyDeclarationFormState(
 }
 
 data class AdultWeeklyDeclarationsUiState(
+    val loaded: Boolean = false,
     val loading: Boolean = false,
     val refreshing: Boolean = false,
     val submitting: Boolean = false,
@@ -73,6 +75,10 @@ data class AdultWeeklyDeclarationsUiState(
     val accessDenied: Boolean = false,
     val demoMode: Boolean = false,
 ) {
+    val canShowAvailability: Boolean
+        get() = loaded && !loading && !refreshing && errorMessage == null && !accessDenied && !adultAuthenticationRequired
+    val missingVerifiedTimeZone: Boolean
+        get() = canShowAvailability && devices.none { it.timeZone != null }
     val hasOpenDeclaration: Boolean
         get() = (listOfNotNull(current) + history).any {
             it.canRevoke && (it.effectiveTo == null || it.status == WeeklyDeclarationStatus.CURRENT || it.status == WeeklyDeclarationStatus.UPCOMING)
@@ -94,18 +100,18 @@ class AdultWeeklyDeclarationsViewModel(
 
     fun refresh() {
         if (demoMode || _state.value.loading || _state.value.refreshing || _state.value.submitting || _state.value.revokingId != null) return
+        val initial = !_state.value.loaded
+        _state.update {
+            it.copy(
+                loading = initial,
+                refreshing = !initial,
+                errorMessage = null,
+                successMessage = null,
+                adultAuthenticationRequired = false,
+                accessDenied = false,
+            )
+        }
         viewModelScope.launch {
-            val initial = _state.value.current == null && _state.value.history.isEmpty() && _state.value.devices.isEmpty()
-            _state.update {
-                it.copy(
-                    loading = initial,
-                    refreshing = !initial,
-                    errorMessage = null,
-                    successMessage = null,
-                    adultAuthenticationRequired = false,
-                    accessDenied = false,
-                )
-            }
             try {
                 val loaded = repository.load(profileId)
                 val devices = loaded.devices.toUiDevices()
@@ -114,6 +120,7 @@ class AdultWeeklyDeclarationsViewModel(
                 val selected = _state.value.form?.selectedDeviceId
                 _state.update {
                     it.copy(
+                        loaded = true,
                         loading = false,
                         refreshing = false,
                         devices = devices,
@@ -262,7 +269,11 @@ class AdultWeeklyDeclarationsViewModel(
                 confirmationId = if (revoking) it.confirmationId else null,
                 errorMessage = when (exception) {
                     is AdultAuthenticationRequiredException -> "La sesión adulta venció. Iniciá sesión nuevamente."
-                    is AdultAuthorizationException -> "No tenés autorización para administrar declaraciones de este perfil."
+                    is AdultAuthorizationException -> when (exception.reason) {
+                        AdultAuthorizationFailureReason.MONITORING_NOT_ACTIVE -> "El consentimiento de monitoreo de este perfil no está activo. Revisalo en Autorización de monitoreo."
+                        AdultAuthorizationFailureReason.VERIFIED_PROFILE_REQUIRED -> "Falta la aprobación como adulto responsable de este perfil. Revisá su verificación."
+                        else -> "No tenés autorización para administrar declaraciones de este perfil."
+                    }
                     else -> fallback
                 },
                 adultAuthenticationRequired = exception is AdultAuthenticationRequiredException,

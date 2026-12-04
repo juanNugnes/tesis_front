@@ -68,32 +68,34 @@ fun WeeklyDeclarationsSection(
             state.errorMessage?.let { Text(it, color = Color(0xFFFCA5A5), fontSize = 13.sp) }
             state.successMessage?.let { Text(it, color = Color(0xFF86EFAC), fontSize = 13.sp) }
             Text("DECLARACIÓN VIGENTE", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            state.current?.let { declaration ->
+            val declaration = state.current
+            if (declaration != null) {
                 WeeklyDeclarationCard(declaration, state.revokingId == declaration.declarationId) {
                     onRequestRevoke(declaration.declarationId)
                 }
-            } ?: WeeklyInformationCard(
-                "Sin declaración vigente",
-                "Registrá una confirmación explícita con vigencia abierta hasta que cambie la situación.",
-            )
+            } else if (state.canShowAvailability) {
+                WeeklyInformationCard("Sin declaración vigente",
+                    "Registrá una confirmación explícita con vigencia abierta hasta que cambie la situación.")
+            }
             val usableDevices = state.devices.count { it.timeZone != null }
             Button(
                 onClick = onBeginCreate,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                enabled = !state.hasOpenDeclaration && !state.loading && !state.refreshing && !state.submitting && state.revokingId == null && usableDevices > 0,
+                enabled = state.canShowAvailability && !state.hasOpenDeclaration && !state.submitting && state.revokingId == null && usableDevices > 0,
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Purple),
             ) { Text("Registrar declaración semanal", fontWeight = FontWeight.Bold) }
             if (state.hasOpenDeclaration) {
                 Text("Para registrar un cambio, revocá primero la declaración abierta. El historial se conservará.", color = Color(0xFF94A3B8), fontSize = 12.sp)
             }
-            if (!state.loading && usableDevices == 0) {
+            if (state.missingVerifiedTimeZone) {
                 Text(
-                    "No hay una zona horaria verificable para un dispositivo activo. Se necesita al menos una medición /usage de la serie infantil.",
+                    if (state.devices.isEmpty()) "No hay dispositivos infantiles activos vinculados a este perfil."
+                    else "Aún no hay mediciones de uso que permitan verificar la zona horaria de un dispositivo infantil activo.",
                     color = Color(0xFFFBBF24), fontSize = 13.sp, lineHeight = 19.sp,
                 )
             }
             Text("HISTORIAL", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            if (!state.loading && state.history.isEmpty()) {
+            if (state.canShowAvailability && state.history.isEmpty()) {
                 WeeklyInformationCard("Sin historial", "Las declaraciones anteriores y revocadas aparecerán aquí.")
             }
             state.history.forEach { declaration ->
@@ -113,7 +115,7 @@ fun WeeklyDeclarationsSection(
                 Text(if (state.refreshing) "Actualizando…" else "Actualizar declaraciones")
             }
             Text(
-                "Revocar detiene la vigencia desde la fecha local informada por el backend; el registro permanece en el historial.",
+                "Al revocar, la declaración deja de estar vigente y se conserva en el historial.",
                 color = Color(0xFF94A3B8), fontSize = 12.sp, lineHeight = 18.sp,
             )
         }
@@ -135,7 +137,7 @@ fun WeeklyDeclarationsSection(
         AlertDialog(
             onDismissRequest = onCancelRevoke,
             title = { Text("¿Revocar esta declaración?") },
-            text = { Text("Dejará de estar vigente desde la fecha local registrada por el backend. El historial se conservará.") },
+            text = { Text("La declaración dejará de estar vigente y seguirá en el historial.") },
             confirmButton = {
                 TextButton(onConfirmRevoke, enabled = state.revokingId == null) {
                     Text(if (state.revokingId != null) "Revocando…" else "Revocar", color = MaterialTheme.colorScheme.error)
@@ -180,9 +182,6 @@ private fun WeeklyDeclarationDialog(
                             Column {
                                 Text(device.title, fontWeight = FontWeight.Bold)
                                 Text(device.timeZone ?: "Sin zona horaria de la serie", fontSize = 12.sp, color = if (enabled) Color.Gray else MaterialTheme.colorScheme.error)
-                                if (enabled && !device.f12TimeZoneVerified) {
-                                    Text("Zona confirmada por /usage; F12 no expone zona para cotejo adulto", fontSize = 11.sp, color = Color(0xFFFBBF24))
-                                }
                             }
                         }
                     }

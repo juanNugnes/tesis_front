@@ -58,6 +58,8 @@ fun ProfileContextScreen(
     onRequestRevokeDeclaration: (String) -> Unit,
     onConfirmRevokeDeclaration: () -> Unit,
     onCancelRevokeDeclaration: () -> Unit,
+    profileName: String = "",
+    onRefreshContexts: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -74,8 +76,9 @@ fun ProfileContextScreen(
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onBack) { Text("←", color = Color.White, fontSize = 24.sp) }
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text("Contexto familiar", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        if (profileName.isNotBlank()) Text("Perfil: $profileName", color = AppColors.PurpleSoft, fontSize = 15.sp)
                         Text(
                             "Podés registrar situaciones que ayuden a interpretar cambios en la rutina.",
                             color = Color(0xFFCBD5E1),
@@ -86,17 +89,23 @@ fun ProfileContextScreen(
                 }
             }
             if (state.refreshing) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            state.errorMessage?.let { error -> item {
+                Text(error, color = MaterialTheme.colorScheme.error)
+                if (!state.adultAuthenticationRequired) TextButton(onRefreshContexts, enabled = !state.refreshing && !state.submitting) {
+                    Text("Reintentar carga de contextos")
+                }
+            } }
             item {
                 Button(
                     onClick = onAdd,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    enabled = state.loaded && !state.refreshing && !state.submitting && state.deletingId == null,
+                    enabled = state.listLoaded && !state.adultAuthenticationRequired && !state.refreshing && !state.submitting && state.deletingId == null,
                     colors = ButtonDefaults.buttonColors(containerColor = AppColors.Purple),
                     shape = RoundedCornerShape(14.dp),
                 ) { Text("+ Agregar contexto", fontWeight = FontWeight.Bold) }
             }
             item { Text("CONTEXTOS ACTUALES / RECIENTES", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-            if (state.loaded && state.contexts.isEmpty()) {
+            if (state.showEmptyContexts) {
                 item {
                     Surface(color = AppColors.Card, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, AppColors.Divider)) {
                         Text("Todavía no hay contextos registrados.", Modifier.fillMaxWidth().padding(18.dp), color = Color(0xFFCBD5E1))

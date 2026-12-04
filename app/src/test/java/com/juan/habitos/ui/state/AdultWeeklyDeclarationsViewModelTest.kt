@@ -6,6 +6,7 @@ import com.juan.habitos.domain.model.WeeklyDeclarationDevice
 import com.juan.habitos.domain.model.WeeklyDeclarationDraft
 import com.juan.habitos.domain.repository.AdultAuthenticationRequiredException
 import com.juan.habitos.domain.repository.AdultAuthorizationException
+import com.juan.habitos.domain.repository.AdultAuthorizationFailureReason
 import com.juan.habitos.domain.repository.AdultWeeklyDeclarationRepository
 import java.io.IOException
 import java.time.Clock
@@ -107,6 +108,52 @@ class AdultWeeklyDeclarationsViewModelTest {
 
     @Before fun setUp() { Dispatchers.setMain(dispatcher) }
     @After fun tearDown() { Dispatchers.resetMain() }
+
+    @Test fun `missing consent explains actual blocker without claiming missing timezone`() = runTest(dispatcher) {
+        val repository = FakeWeeklyDeclarationRepository().apply {
+            loadFailure = AdultAuthorizationException(AdultAuthorizationFailureReason.MONITORING_NOT_ACTIVE)
+        }
+        val viewModel = AdultWeeklyDeclarationsViewModel(repository, "profile-1", false, clock)
+        advanceUntilIdle()
+        val state = viewModel.state.value
+        assertTrue(state.accessDenied)
+        assertTrue(state.errorMessage!!.contains("consentimiento de monitoreo"))
+        assertFalse(state.loaded)
+        assertFalse(state.canShowAvailability)
+        assertFalse(state.missingVerifiedTimeZone)
+        assertFalse(state.adultAuthenticationRequired)
+    }
+
+    @Test fun `representative verification failure is distinct from consent failure`() = runTest(dispatcher) {
+        val repository = FakeWeeklyDeclarationRepository().apply {
+            loadFailure = AdultAuthorizationException(AdultAuthorizationFailureReason.VERIFIED_PROFILE_REQUIRED)
+        }
+        val viewModel = AdultWeeklyDeclarationsViewModel(repository, "profile-1", false, clock)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.errorMessage!!.contains("aprobación como adulto responsable"))
+        assertFalse(viewModel.state.value.missingVerifiedTimeZone)
+    }
+
+    @Test fun `missing timezone warning requires a successful load and disappears after usage arrives`() = runTest(dispatcher) {
+        val repository = FakeWeeklyDeclarationRepository().apply {
+            data["profile-1"] = WeeklyDeclarationData(emptyList(), listOf(WeeklyDeclarationDevice("device-1", "ANDROID", null, null)))
+        }
+        val viewModel = AdultWeeklyDeclarationsViewModel(repository, "profile-1", false, clock)
+        assertFalse(viewModel.state.value.missingVerifiedTimeZone)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.missingVerifiedTimeZone)
+        repository.loadFailure = IOException("offline")
+        viewModel.refresh()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.canShowAvailability)
+        assertFalse(viewModel.state.value.missingVerifiedTimeZone)
+        repository.loadFailure = null
+        repository.data["profile-1"] = WeeklyDeclarationData(emptyList(), listOf(WeeklyDeclarationDevice("device-1", "ANDROID", "America/Argentina/Buenos_Aires", clock.instant())))
+        viewModel.refresh()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canShowAvailability)
+        assertFalse(viewModel.state.value.missingVerifiedTimeZone)
+    }
 
     @Test fun `form requires explicit device and three explicit answers including false`() = runTest(dispatcher) {
         val repository = FakeWeeklyDeclarationRepository().apply {

@@ -29,13 +29,16 @@ data class ProfileContextUiState(
     val activeContextIds: Set<String> = emptySet(),
     val form: ProfileContextFormState? = null,
     val loaded: Boolean = false,
+    val listLoaded: Boolean = false,
     val refreshing: Boolean = false,
     val submitting: Boolean = false,
     val deletingId: String? = null,
     val saved: Boolean = false,
     val errorMessage: String? = null,
     val adultAuthenticationRequired: Boolean = false,
-)
+) {
+    val showEmptyContexts: Boolean get() = listLoaded && !refreshing && !adultAuthenticationRequired && contexts.isEmpty()
+}
 
 class ProfileContextViewModel(
     private val repository: ProfileContextRepository,
@@ -47,8 +50,8 @@ class ProfileContextViewModel(
     init {
         viewModelScope.launch {
             val cached = repository.contexts.first()
-            _state.update { it.copy(contexts = cached, loaded = true) }
-            if (!demoMode) refresh()
+            _state.update { it.copy(contexts = cached, loaded = true, listLoaded = demoMode) }
+            if (!demoMode) refreshRemote()
         }
     }
 
@@ -137,11 +140,18 @@ class ProfileContextViewModel(
 
     fun consumeSaved() = _state.update { it.copy(saved = false) }
 
-    private suspend fun refresh() {
-        _state.update { it.copy(refreshing = true, errorMessage = null) }
+    fun refresh() {
+        val current = state.value
+        if (demoMode || !current.loaded || current.refreshing || current.submitting || current.deletingId != null) return
+        _state.update { it.copy(refreshing = true, listLoaded = false, errorMessage = null) }
+        viewModelScope.launch { refreshRemote() }
+    }
+
+    private suspend fun refreshRemote() {
+        _state.update { it.copy(refreshing = true, listLoaded = false, errorMessage = null) }
         try {
             val contexts = repository.refresh()
-            _state.update { it.copy(contexts = contexts) }
+            _state.update { it.copy(contexts = contexts, listLoaded = true, adultAuthenticationRequired = false) }
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {

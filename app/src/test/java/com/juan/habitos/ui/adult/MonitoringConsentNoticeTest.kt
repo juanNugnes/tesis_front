@@ -7,7 +7,7 @@ class MonitoringConsentNoticeTest {
     @Test fun `summary covers collection purpose storage and revocation without claiming deletion`() {
         assertEquals(listOf("¿Qué información registramos?", "¿Para qué utilizamos esta información?", "¿Dónde se almacena y quién puede acceder?", "¿Puedo desactivar el monitoreo?"), monitoringNoticeSummary.map { it.title })
         val text = monitoringNoticeSummary.joinToString { it.body }
-        listOf("aplicación", "sesiones", "nocturna", "perfil infantil", "mensajes", "fotografías", "contactos", "ubicación precisa", "backend", "no elimina automáticamente").forEach { assertTrue(it, text.contains(it)) }
+        listOf("aplicación", "sesiones", "nocturna", "perfil infantil", "mensajes", "fotografías", "contactos", "ubicación precisa", "Moderá", "no elimina automáticamente").forEach { assertTrue(it, text.contains(it)) }
     }
 
     @Test fun `expanded information states limits and provides all seven topics without fictional retention periods`() {

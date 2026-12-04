@@ -32,7 +32,7 @@ import java.util.Locale
 /** Unbounded height and wrapping: the existing home LazyColumn owns vertical scrolling. */
 @Composable internal fun ActivityInstructions(activityId: String, activityEmoji: String, description: String) {
     val presentation = remember(description) { parseActivityInstructions(description) }
-    if (!presentation.supportsStepNavigation) {
+    if (!presentation.structured) {
         // Conservative fallback: unknown formats are displayed byte-for-byte as before.
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(activityEmoji, fontSize = 40.sp)
@@ -41,12 +41,8 @@ import java.util.Locale
         return
     }
 
-    val steps = presentation.steps
-    var currentStepIndex by rememberSaveable(activityId, description) { mutableIntStateOf(0) }
-    val safeStepIndex = currentStepIndex.coerceIn(steps.indices)
-    val navigation = ActivityStepNavigation(activityId, steps.size, safeStepIndex)
-
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!presentation.supportsStepNavigation) Text(activityEmoji, Modifier.align(Alignment.CenterHorizontally), fontSize = 40.sp)
         presentation.blocks.forEach { block ->
             when (block) {
                 is InstructionBlock.Prose -> if (block.source.isNotBlank()) InstructionText(block.source)
@@ -55,6 +51,14 @@ import java.util.Locale
                 is InstructionBlock.Step -> Unit
             }
         }
+
+        // Explicit materials/preparation also deserve their original cards when
+        // the catalog has no numbered steps. Never invent instructions.
+        if (!presentation.supportsStepNavigation) return@Column
+        val steps = presentation.steps
+        var currentStepIndex by rememberSaveable(activityId, description) { mutableIntStateOf(0) }
+        val safeStepIndex = currentStepIndex.coerceIn(steps.indices)
+        val navigation = ActivityStepNavigation(activityId, steps.size, safeStepIndex)
 
         Surface(
             color = Color(0xFFF9FAFF),
@@ -172,7 +176,7 @@ import java.util.Locale
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    context.text,
+                    context.displayText,
                     color = if (isMaterials) Color(0xFF214E35) else Color.White.copy(.88f),
                     fontSize = 16.sp,
                     lineHeight = 24.sp,

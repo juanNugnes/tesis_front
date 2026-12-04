@@ -29,11 +29,11 @@ internal const val PARENTAL_PERSISTED_NOTICE = "Estas respuestas opcionales se g
 ) {
     val enabled = persistedState?.editable ?: true
     FormSection("Hábitos de uso de pantallas") {
-        age?.let { Text("Edad: $it años · Se modifica desde Datos del perfil", color = Color(0xFFCBD5E1), fontSize = 13.sp) }
-        Text(if (persistedState == null) PARENTAL_DEMO_NOTICE else PARENTAL_PERSISTED_NOTICE, color = Color(0xFFCBD5E1), fontSize = 13.sp)
+        age?.let { Text("Edad: $it años · Se modifica desde Datos del perfil", color = Color(0xFFCBD5E1), fontSize = 15.sp) }
+        Text(if (persistedState == null) PARENTAL_DEMO_NOTICE else PARENTAL_PERSISTED_NOTICE, color = Color(0xFFCBD5E1), fontSize = 15.sp)
         if (persistedState?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
-        persistedState?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-        persistedState?.message?.let { Text(it, color = AppColors.PurpleSoft, fontSize = 13.sp) }
+        persistedState?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 15.sp) }
+        persistedState?.message?.let { Text(it, color = AppColors.PurpleSoft, fontSize = 15.sp) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Sexo del niño/a", color = Color.White)
             ParentalSexChoice.entries.forEach { choice -> SingleChoice(choice.label, choice == selections.sex, enabled) { onSex(choice) } }
@@ -47,8 +47,8 @@ internal const val PARENTAL_PERSISTED_NOTICE = "Estas respuestas opcionales se g
 @Composable private fun ParentalTimeQuestion(title: String, selected: ParentalTimeChoice?, enabled: Boolean, onSelect: (ParentalTimeChoice?) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, color = Color.White, fontSize = 16.sp)
-        Text(PARENTAL_DEVICES_HINT, color = Color(0xFFCBD5E1), fontSize = 13.sp)
-        Text(PARENTAL_CHOICE_HINT, color = Color(0xFF94A3B8), fontSize = 13.sp)
+        Text(PARENTAL_DEVICES_HINT, color = Color(0xFFCBD5E1), fontSize = 15.sp)
+        Text(PARENTAL_CHOICE_HINT, color = Color(0xFF94A3B8), fontSize = 15.sp)
         ParentalTimeChoice.entries.forEach { choice -> SingleChoice(choice.label, choice == selected, enabled) { onSelect(choice) } }
         TextButton(onClick = { onSelect(null) }, enabled = enabled) { Text("Omitir esta pregunta", color = AppColors.PurpleSoft) }
     }

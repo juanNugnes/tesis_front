@@ -145,6 +145,151 @@ private class TestPreferencesRepo(initial: ChildPreferences = ChildPreferences()
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelsTest {
+    @Test fun `login refreshes adult notices automatically and preserves pending form answers`() = runTest(dispatcher) {
+        // Same profile and same ViewModels throughout authentication,
+        // a real credential Flow update, no HTTP/OTP or production credentials.
+        val credentials = TestAdultCredentialStore(initialToken = null)
+        val authorization = AdultRequestAuthorization(credentials)
+        val profiles = TestProfileRepo().apply { profile.value = Profile("Prueba", "fox", 9, id = "audit-child") }
+        val preferences = ChildPreferencesViewModel(TestPreferencesRepo(), profiles, false)
+        var writes = 0
+        val habits = ParentalScreenTimeViewModel(object : ParentalScreenTimeRepository {
+            override suspend fun latest(profileId: String): ParentalScreenTimeRecord? = authorization.execute { null }
+            override suspend fun save(profileId: String, answers: ParentalScreenTimeAnswers): ParentalScreenTimeRecord {
+                writes++
+                error("The audit must never save answers")
+            }
+        }, "audit-child", 9)
+        val form = PreferencesFormViewModel(preferences, habits, adultCredentials = credentials)
+        val automatic = AutomaticOfferSettingsViewModel(object : AutomaticOfferSettingsRepository {
+            override suspend fun load(profileId: String) = authorization.execute { AutomaticOfferSettings(false, false) }
+            override suspend fun save(profileId: String, settings: AutomaticOfferSettings): AutomaticOfferSettings {
+                writes++
+                error("The audit must never save settings")
+            }
+        }, "audit-child", adultCredentials = credentials)
+        val messages = AdultMessagesViewModel(profiles, AdultMessagesRepository {
+            authorization.execute { AdultMessageHistory(emptyList()) }
+        }, adultCredentials = credentials)
+        val historical = AdultHistoricalEvaluationsViewModel(profiles, AdultHistoricalEvaluationsRepository {
+            authorization.execute { emptyList() }
+        }, adultCredentials = credentials)
+        advanceUntilIdle()
+        assertTrue(form.state.value.authenticationRequired)
+        assertTrue(automatic.state.value.authenticationRequired)
+        assertTrue(messages.state.value.authenticationRequired)
+        assertTrue(historical.state.value.authenticationRequired)
+
+        preferences.selectNoConsiderations()
+        habits.weekday(ParentalTimeChoice.ONE_TWO)
+
+        credentials.saveAdultAccessToken("synthetic-local-audit-only")
+        advanceUntilIdle()
+        assertFalse(form.state.value.authenticationRequired)
+        assertFalse(habits.state.value.authenticationRequired)
+        assertNull(habits.state.value.error)
+        assertFalse(automatic.state.value.authenticationRequired)
+        assertFalse(messages.state.value.authenticationRequired)
+        assertFalse(historical.state.value.authenticationRequired)
+        assertTrue(historical.state.value.loaded)
+        assertEquals("audit-child", historical.state.value.profileId)
+        assertTrue(preferences.state.value.preferences.considerationsAnswered)
+        assertEquals(ParentalTimeChoice.ONE_TWO, habits.state.value.selections.weekday)
+        assertTrue(form.state.value.canSave)
+        assertEquals(0, writes)
+    }
+
+    @Test fun `habits only save survives reopening without overwriting other preferences`() = runTest(dispatcher) {
+        val original = ChildPreferences(interests = setOf(ChildInterest.MUSIC), considerationsAnswered = true,
+            additionalNotes = "Conservar esta nota")
+        val preferencesRepo = TestPreferencesRepo(original)
+        val parentalRepo = TestParentalScreenTimeRepository()
+        val vm = ChildPreferencesViewModel(preferencesRepo, TestProfileRepo(), false)
+        val habits = ParentalScreenTimeViewModel(parentalRepo, "child", 9)
+        var preferenceNotifications = 0
+        val form = PreferencesFormViewModel(vm, habits)
+        advanceUntilIdle()
+
+        habits.sex(ParentalSexChoice.FEMALE)
+        habits.weekday(ParentalTimeChoice.ONE_TWO)
+        habits.weekend(ParentalTimeChoice.THREE_FOUR)
+        advanceUntilIdle()
+        assertTrue(form.state.value.canSave)
+        form.save(onPreferencesSaved = { preferenceNotifications++ }); advanceUntilIdle()
+
+        assertEquals(0, preferencesRepo.updateCalls)
+        assertEquals(original, preferencesRepo.preferences.value)
+        assertEquals(0, preferenceNotifications)
+        val reopened = ParentalScreenTimeViewModel(parentalRepo, "child", 9)
+        advanceUntilIdle()
+        assertEquals(habits.state.value.selections, reopened.state.value.selections)
+        assertFalse(reopened.state.value.hasChanges)
+        assertEquals(1, parentalRepo.writes.size)
+    }
+
+    @Test fun `successful preferences invalidate child eligibility even when habits save fails`() = runTest(dispatcher) {
+        val activityRepo = TestActivitySuggestions(emptyList()).apply { reason = "eligibility_unknown" }
+        val child = ChildViewModel(TestProfileRepo(), TestUsage(), activityRepo)
+        val preferencesRepo = TestPreferencesRepo()
+        val preferences = ChildPreferencesViewModel(preferencesRepo, TestProfileRepo(), false)
+        val parentalRepo = TestParentalScreenTimeRepository().apply { saveFailure = java.io.IOException("offline") }
+        val habits = ParentalScreenTimeViewModel(parentalRepo, "child", 9)
+        val form = PreferencesFormViewModel(preferences, habits)
+        advanceUntilIdle()
+        assertEquals(ActivityState.PreferencesRequired, child.state.value.activityState)
+        activityRepo.values = listOf(ActivitySuggestion("new", "Una idea", "Consigna completa", "CREATIVE", "LOW", false, false, false))
+        activityRepo.reason = null
+        preferences.selectNoConsiderations()
+        habits.weekday(ParentalTimeChoice.ONE_TWO)
+        advanceUntilIdle()
+        var formClosed = false
+        form.save(onPreferencesSaved = child::onPreferencesUpdated) { formClosed = true }; advanceUntilIdle()
+        assertTrue(child.state.value.activityState is ActivityState.Suggested)
+        assertEquals(2, activityRepo.suggestionCalls)
+        assertFalse(formClosed)
+        assertTrue(habits.state.value.hasChanges)
+        assertEquals("Preferencias guardadas. Hábitos de pantallas pendientes.", form.state.value.message)
+    }
+
+    @Test fun `failed preferences do not invalidate child or pretend configuration is complete`() = runTest(dispatcher) {
+        val repo = TestPreferencesRepo()
+        val preferences = ChildPreferencesViewModel(repo, TestProfileRepo(), false)
+        var invalidations = 0
+        val form = PreferencesFormViewModel(preferences, null)
+        advanceUntilIdle()
+        repo.failure = java.io.IOException("offline")
+        preferences.selectNoConsiderations()
+        advanceUntilIdle(); form.save(onPreferencesSaved = { invalidations++ }); advanceUntilIdle()
+        assertEquals(0, invalidations)
+        assertTrue(preferences.state.value.hasChanges)
+    }
+
+    @Test fun `resuming child rechecks real eligibility but keeps the notice when data is still missing`() = runTest(dispatcher) {
+        val repo = TestActivitySuggestions(emptyList()).apply { reason = "eligibility_unknown" }
+        val child = ChildViewModel(TestProfileRepo(), TestUsage(), repo)
+        advanceUntilIdle()
+        child.onChildResumed(); advanceUntilIdle()
+        assertEquals(ActivityState.PreferencesRequired, child.state.value.activityState)
+        repo.values = listOf(ActivitySuggestion("new", "Idea", "Consigna", "CREATIVE", "LOW", false, false, false))
+        repo.reason = null
+        child.onChildResumed(); advanceUntilIdle()
+        assertTrue(child.state.value.activityState is ActivityState.Suggested)
+        assertEquals(3, repo.suggestionCalls)
+        child.onChildResumed(); advanceUntilIdle()
+        assertEquals(3, repo.suggestionCalls)
+    }
+
+    @Test fun `preference changes never interrupt a running activity`() = runTest(dispatcher) {
+        val repo = TestActivitySuggestions()
+        val child = ChildViewModel(TestProfileRepo(), TestUsage(), repo)
+        advanceUntilIdle()
+        child.startActivity(); advanceUntilIdle()
+        val running = child.state.value.activityState
+        child.onPreferencesUpdated(); child.onChildResumed(); advanceUntilIdle()
+        assertEquals(running, child.state.value.activityState)
+        assertEquals(1, repo.suggestionCalls)
+    }
+
     @Test fun `onboarding and panel send only real preferences and never call experimental PMUM`() = runTest(dispatcher) {
         for (onboarding in listOf(true, false)) {
             val calls = mutableListOf<String>()

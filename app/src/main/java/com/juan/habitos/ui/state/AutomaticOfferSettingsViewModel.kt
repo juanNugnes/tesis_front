@@ -6,10 +6,9 @@ import com.juan.habitos.domain.model.AutomaticOfferSettings
 import com.juan.habitos.domain.repository.AutomaticOfferSettingsRepository
 import com.juan.habitos.domain.repository.AdultAuthenticationRequiredException
 import com.juan.habitos.domain.repository.AdultAuthorizationException
+import com.juan.habitos.domain.repository.AdultCredentialStore
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
@@ -29,11 +28,20 @@ data class AutomaticOfferSettingsUiState(
 class AutomaticOfferSettingsViewModel(
     private val repository: AutomaticOfferSettingsRepository,
     private val profileId: String,
+    adultCredentials: AdultCredentialStore? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AutomaticOfferSettingsUiState())
     val state = mutableState.asStateFlow()
     private var inFlight = false
-    init { refresh() }
+    private var refreshPending = false
+    init {
+        refresh()
+        adultCredentials?.let { credentials ->
+            viewModelScope.launch {
+                credentials.adultAccessToken.distinctUntilChanged().drop(1).filterNotNull().collect { refresh() }
+            }
+        }
+    }
 
     fun automaticEnabled(value: Boolean) = edit { copy(automaticEnabled = value) }
     fun sharedPhone(value: Boolean) = edit { copy(sharedPhone = value) }
@@ -43,7 +51,7 @@ class AutomaticOfferSettingsViewModel(
     }
 
     fun refresh() {
-        if (inFlight) return
+        if (inFlight) { refreshPending = true; return }
         inFlight = true
         mutableState.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
@@ -51,10 +59,14 @@ class AutomaticOfferSettingsViewModel(
                 val settings = try { repository.load(profileId) } catch (error: HttpException) {
                     if (error.code() == 404) AutomaticOfferSettings(false, false) else throw error
                 }
-                mutableState.value = AutomaticOfferSettingsUiState(
-                    loaded = true, loading = false,
-                    automaticEnabled = settings.automaticEnabled, sharedPhone = settings.sharedPhone,
-                )
+                mutableState.update { current ->
+                    val keepEdits = current.hasChanges && (current.automaticEnabled != settings.automaticEnabled ||
+                        current.sharedPhone != settings.sharedPhone)
+                    current.copy(loaded = true, loading = false, saved = false,
+                        automaticEnabled = if (keepEdits) current.automaticEnabled else settings.automaticEnabled,
+                        sharedPhone = if (keepEdits) current.sharedPhone else settings.sharedPhone,
+                        hasChanges = keepEdits, authenticationRequired = false, forbidden = false, error = null)
+                }
             } catch (exception: CancellationException) { throw exception }
             catch (exception: Exception) { mutableState.update { it.copy(
                 loading = false,
@@ -66,7 +78,7 @@ class AutomaticOfferSettingsViewModel(
                     else -> "No pudimos cargar la configuración de ofertas automáticas."
                 },
             ) } }
-            finally { inFlight = false }
+            finally { finishOperation() }
         }
     }
 
@@ -81,6 +93,7 @@ class AutomaticOfferSettingsViewModel(
                 mutableState.update { it.copy(
                     saving = false, automaticEnabled = saved.automaticEnabled, sharedPhone = saved.sharedPhone,
                     hasChanges = false, saved = true,
+                    authenticationRequired = false, forbidden = false,
                 ) }
             } catch (exception: CancellationException) { throw exception }
             catch (exception: Exception) { mutableState.update { it.copy(
@@ -93,7 +106,12 @@ class AutomaticOfferSettingsViewModel(
                     else -> "No se guardó la configuración de ofertas automáticas."
                 },
             ) } }
-            finally { inFlight = false }
+            finally { finishOperation() }
         }
+    }
+
+    private fun finishOperation() {
+        inFlight = false
+        if (refreshPending) { refreshPending = false; refresh() }
     }
 }

@@ -22,7 +22,72 @@ import com.juan.habitos.ui.theme.*
 
 @Composable fun AdultVerificationScreen(state: AdultAuthUiState, onCode: (String) -> Unit, onVerify: () -> Unit, onBack: () -> Unit) { SetupFrame { TextButton(onBack, contentPadding = PaddingValues(0.dp)) { Text("← Volver", color = Color(0xFFCBD5E1)) }; SetupHeader("Revisá tu correo", "Enviamos un código de verificación a\n${state.email}"); state.devCode?.let { Text("DEBUG · código: $it", color = AppColors.PurpleSoft, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp)) }; Spacer(Modifier.height(24.dp)); CodeField(state.code, onCode, "Código de 6 dígitos", state.codeError); if (state.codeError) Text("El código ingresado no es válido.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp); state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }; Spacer(Modifier.height(18.dp)); SetupButton("Verificar", state.code.length == 6 && !state.loading, onVerify) } }
 
-@Composable fun AdultLinkProfileScreen(state: LinkDeviceUiState, onCode: (String) -> Unit, onFind: () -> Unit, onConfirm: () -> Unit, onOpen: (com.juan.habitos.domain.model.Profile) -> Unit) { SetupFrame(scroll = true) { SetupHeader("Perfiles infantiles", "Elegí un perfil vinculado o agregá uno nuevo."); Spacer(Modifier.height(22.dp)); if (state.loaded && state.profiles.isEmpty()) Text("Todavía no tenés perfiles vinculados.", color = Color(0xFFCBD5E1)); state.profiles.forEach { profile -> Surface(onClick = { onOpen(profile) }, Modifier.fillMaxWidth().padding(bottom = 10.dp), color = AppColors.Card, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, AppColors.Divider)) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Text(profile.avatar, fontSize = 36.sp); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(profile.name, color = Color.White, fontWeight = FontWeight.Bold); Text("${profile.age} años", color = Color(0xFFCBD5E1), fontSize = 13.sp) }; Text("Abrir ›", color = AppColors.PurpleSoft, fontWeight = FontWeight.Bold) } } }; Spacer(Modifier.height(18.dp)); Text("Vincular perfil infantil", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold); Text("Ingresá el código ADULT_PROFILE_LINK generado desde el dispositivo infantil.", color = Color(0xFFCBD5E1), fontSize = 13.sp); Spacer(Modifier.height(14.dp)); CodeField(state.code, onCode, "Código de vinculación", state.errorMessage != null); state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }; Spacer(Modifier.height(14.dp)); if (state.foundProfile == null) SetupButton("Vincular", state.code.length == 6 && !state.loading, onFind); state.foundProfile?.let { profile -> Card(colors = CardDefaults.cardColors(containerColor = AppColors.Card), border = BorderStroke(1.dp, AppColors.PurpleSoft), shape = RoundedCornerShape(18.dp)) { Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) { Text("Perfil vinculado", color = AppColors.PurpleSoft, fontWeight = FontWeight.Bold); Text(profile.avatar, fontSize = 50.sp); Text(profile.name, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold); Text("${profile.age} años", color = Color(0xFFCBD5E1)); Spacer(Modifier.height(6.dp)); SetupButton("Entrar al panel", true, onConfirm) } } }; Spacer(Modifier.height(20.dp)); Surface(color = AppColors.Card, shape = RoundedCornerShape(14.dp)) { Column(Modifier.padding(16.dp)) { Text("¿Dónde encuentro el código?", color = Color.White, fontWeight = FontWeight.Bold); Text("En el dispositivo infantil, abrí el panel adulto y elegí ‘Vincular a un adulto responsable’.", color = Color(0xFFCBD5E1), fontSize = 13.sp, lineHeight = 19.sp) } } } }
+@Composable fun AdultLinkProfileScreen(
+    state: LinkDeviceUiState,
+    onCode: (String) -> Unit,
+    onFind: () -> Unit,
+    onConfirm: () -> Unit,
+    onOpen: (com.juan.habitos.domain.model.Profile) -> Unit,
+    onRetryProfiles: () -> Unit = {},
+) {
+    SetupFrame(scroll = true) {
+        SetupHeader("Perfiles infantiles", "Elegí un perfil vinculado o agregá uno nuevo.")
+        Spacer(Modifier.height(22.dp))
+        if (state.loading) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Cargando perfiles vinculados…", color = Color(0xFFCBD5E1))
+            Spacer(Modifier.height(12.dp))
+        }
+        state.profilesErrorMessage?.let { error ->
+            Text(error, color = MaterialTheme.colorScheme.error)
+            if (!state.authenticationRequired) TextButton(onRetryProfiles, enabled = !state.loading) {
+                Text("Reintentar carga")
+            }
+        }
+        if (state.showEmptyProfiles) Text("Todavía no tenés perfiles vinculados.", color = Color(0xFFCBD5E1))
+        state.profiles.forEach { profile ->
+            Surface(onClick = { onOpen(profile) }, Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                color = AppColors.Card, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, AppColors.Divider)) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(profile.avatar, fontSize = 36.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(profile.name, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("${profile.age} años", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+                    }
+                    Text("Abrir ›", color = AppColors.PurpleSoft, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("Vincular perfil infantil", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("Ingresá el código ADULT_PROFILE_LINK generado desde el dispositivo infantil.", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+        Spacer(Modifier.height(14.dp))
+        CodeField(state.code, onCode, "Código de vinculación", state.errorMessage != null)
+        state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(14.dp))
+        if (state.foundProfile == null) SetupButton("Vincular", state.code.length == 6 && !state.loading && !state.linking, onFind)
+        state.foundProfile?.let { profile ->
+            Card(colors = CardDefaults.cardColors(containerColor = AppColors.Card), border = BorderStroke(1.dp, AppColors.PurpleSoft), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Perfil vinculado", color = AppColors.PurpleSoft, fontWeight = FontWeight.Bold)
+                    Text(profile.avatar, fontSize = 50.sp)
+                    Text(profile.name, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("${profile.age} años", color = Color(0xFFCBD5E1))
+                    Spacer(Modifier.height(6.dp))
+                    SetupButton("Entrar al panel", true, onConfirm)
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Surface(color = AppColors.Card, shape = RoundedCornerShape(14.dp)) {
+            Column(Modifier.padding(16.dp)) {
+                Text("¿Dónde encuentro el código?", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("En el dispositivo infantil, abrí el panel adulto y elegí ‘Vincular a un adulto responsable’.", color = Color(0xFFCBD5E1), fontSize = 13.sp, lineHeight = 19.sp)
+            }
+        }
+    }
+}
 
 @Composable fun AdultProfileLinkCodeScreen(state: AdultProfileLinkCodeUiState, onRetry: () -> Unit, onBack: () -> Unit) { SetupFrame { TextButton(onBack, contentPadding = PaddingValues(0.dp)) { Text("← Volver", color = Color(0xFFCBD5E1)) }; SetupHeader("Vinculá a un adulto responsable", "Ingresá este código en el dispositivo del adulto."); Spacer(Modifier.height(28.dp)); if (state.loading) CircularProgressIndicator(color = AppColors.PurpleSoft); state.code?.let { code -> Text("Código de vinculación", color = Color(0xFFCBD5E1)); Text(code.chunked(3).joinToString(" "), color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = 7.sp); state.validForMinutes?.let { Text("Válido por aproximadamente $it minutos", color = AppColors.PurpleSoft, fontWeight = FontWeight.Bold) } }; state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error); Spacer(Modifier.height(14.dp)); SetupButton("Reintentar", true, onRetry) } } }
 

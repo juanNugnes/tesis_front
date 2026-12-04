@@ -107,7 +107,10 @@ class DeviceAuthenticationRequiredException(
     val reason: DeviceAuthenticationFailureReason = DeviceAuthenticationFailureReason.MISSING_CREDENTIAL,
 ) : Exception("Device authentication required: $reason")
 class AdultAuthenticationRequiredException : Exception("Adult authentication required")
-class AdultAuthorizationException : Exception("Adult operation forbidden")
+enum class AdultAuthorizationFailureReason { UNKNOWN, PROFILE_ACCESS_DENIED, VERIFIED_PROFILE_REQUIRED, MONITORING_NOT_ACTIVE }
+class AdultAuthorizationException(
+    val reason: AdultAuthorizationFailureReason = AdultAuthorizationFailureReason.UNKNOWN,
+) : Exception("Adult operation forbidden")
 enum class AdultLinkFailureReason { INVALID_OR_EXPIRED_CODE, REVOKED_LINK }
 class AdultLinkException(val reason: AdultLinkFailureReason, message: String) : Exception(message)
 interface AuthRepository {

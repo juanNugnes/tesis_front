@@ -55,7 +55,7 @@ private val tabs = listOf("📊\nRESUMEN", "📱\nAPPS", "🌙\nNOCTURNO", "🧠
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onExit) { Text("←", color = Color.White, fontSize = 24.sp) }
             Column(Modifier.weight(1f).clickable(onClick = onProfile)) {
-                Text("PANEL DEL ADULTO", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("PANEL DEL ADULTO", color = Color(0xFF94A3B8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text("${state.profile.avatar} ${state.profile.name} · ${state.profile.age} años", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
             }
             Text("›", Modifier.clickable(onClick = onProfile).padding(8.dp), color = AppColors.PurpleSoft, fontSize = 28.sp)
@@ -71,23 +71,23 @@ private val tabs = listOf("📊\nRESUMEN", "📱\nAPPS", "🌙\nNOCTURNO", "🧠
                     Text(
                         if (state.dashboardDemoActive) DASHBOARD_DEMO_LABEL else "Modo de demostración del panel",
                         color = AppColors.PurpleSoft,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
                         if (state.dashboardDemoActive) "Resumen, Aplicaciones, Nocturno y las comparaciones de Análisis usan el escenario local de cuatro semanas; no son registros reales."
                         else "Para el video, creá o seleccioná un perfil llamado Santiago, de 8 años. El perfil actual y sus datos no fueron modificados.",
                         color = Color(0xFFCBD5E1),
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
                     )
                 }
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             tabs.forEachIndexed { index, label ->
-                Column(Modifier.width(82.dp).clickable { tab = index }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(label, fontSize = 11.sp, lineHeight = 19.sp, color = if (tab == index) AppColors.PurpleSoft else Color(0xFF94A3B8), fontWeight = FontWeight.Bold)
+                Column(Modifier.widthIn(min = 82.dp).clickable { tab = index }.padding(horizontal = 10.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label, fontSize = 13.sp, lineHeight = 22.sp, color = if (tab == index) AppColors.PurpleSoft else Color(0xFF94A3B8), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -132,8 +132,8 @@ private val tabs = listOf("📊\nRESUMEN", "📱\nAPPS", "🌙\nNOCTURNO", "🧠
         Text(
             "Comparaciones históricas ya realizadas. Son independientes de los mensajes y avisos semanales.",
             color = Color(0xFFCBD5E1),
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
+            fontSize = 15.sp,
+            lineHeight = 22.sp,
         )
         when {
             state.loading -> CircularProgressIndicator(Modifier.size(28.dp), color = AppColors.PurpleSoft)
@@ -171,9 +171,9 @@ private val tabs = listOf("📊\nRESUMEN", "📱\nAPPS", "🌙\nNOCTURNO", "🧠
                             Modifier.fillMaxWidth().padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(item.date, color = AppColors.PurpleSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(item.date, color = AppColors.PurpleSoft, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Text(item.title, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(item.description, color = Color(0xFFCBD5E1), fontSize = 13.sp, lineHeight = 19.sp)
+                            Text(item.description, color = Color(0xFFCBD5E1), fontSize = 15.sp, lineHeight = 22.sp)
                         }
                     }
                 }
@@ -191,7 +191,7 @@ private val tabs = listOf("📊\nRESUMEN", "📱\nAPPS", "🌙\nNOCTURNO", "🧠
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
         Row(Modifier.fillMaxWidth().background(AppColors.Card, RoundedCornerShape(14.dp)).padding(4.dp)) {
             listOf(DashboardPeriod.TODAY to "Hoy", DashboardPeriod.WEEK to "Esta semana").forEach { (period, label) ->
-                Surface(onClick = { onPeriod(period) }, Modifier.weight(1f).height(48.dp), color = if (state.period == period) AppColors.Purple else Color.Transparent, shape = RoundedCornerShape(12.dp)) {
+                Surface(onClick = { onPeriod(period) }, Modifier.weight(1f).heightIn(min = 48.dp), color = if (state.period == period) AppColors.Purple else Color.Transparent, shape = RoundedCornerShape(12.dp)) {
                     Box(contentAlignment = Alignment.Center) { Text(label, fontWeight = FontWeight.Bold, color = if (state.period == period) Color.White else Color(0xFF64748B)) }
                 }
             }
@@ -202,11 +202,11 @@ private val tabs = listOf("📊\nRESUMEN", "📱\nAPPS", "🌙\nNOCTURNO", "🧠
             Box(Modifier.weight(1f)) { MetricCard("Tiempo total", usage.currentMinutes?.let(::formatMinutes) ?: "Sin datos", usage.informationMessage ?: "Uso registrado en el período") }
             Box(Modifier.weight(1f)) { MetricCard("Sesiones", usage.sessionCount?.toString() ?: "Sin datos", usage.maxSessionMinutes?.let { "Máxima: ${formatMinutes(it)}" } ?: "Sin duración máxima disponible") }
         }
-        usage.informationMessage?.let { message -> Spacer(Modifier.height(12.dp)); Text(message, color = Color(0xFFCBD5E1), fontSize = 13.sp) }
+        usage.informationMessage?.let { message -> Spacer(Modifier.height(12.dp)); Text(message, color = Color(0xFFCBD5E1), fontSize = 15.sp) }
         adultMessageSummaryTitle(messages)?.let { title ->
             Spacer(Modifier.height(20.dp))
             AdultSectionCard(title) {
-                adultMessagesDemoLabel(messages)?.let { Text(it, color = AppColors.PurpleSoft, fontSize = 12.sp) }
+                adultMessagesDemoLabel(messages)?.let { Text(it, color = AppColors.PurpleSoft, fontSize = 14.sp) }
                 TextButton(onClick = onAnalysis) { Text("Ver análisis") }
             }
         }
@@ -246,7 +246,7 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
                         mutableStateOf(opening != null && focusedMessageId == latest.card.cardId && focusedVersion == opening.version)
                     }
                     if (opening != null) {
-                        Text(if (showOpening) "Versión inicial del ejemplo" else "Actualización del ejemplo", color = AppColors.PurpleSoft, fontSize = 12.sp)
+                        Text(if (showOpening) "Versión inicial del ejemplo" else "Actualización del ejemplo", color = AppColors.PurpleSoft, fontSize = 14.sp)
                         TextButton(onClick = { showOpening = !showOpening }) {
                             Text(if (showOpening) "Ver seguimiento" else "Ver versión inicial")
                         }
@@ -272,19 +272,19 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
     var expanded by rememberSaveable(card.cardId, card.updatedDate, card.evaluationDate) { mutableStateOf(false) }
     Surface(color = AppColors.Surface, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, AppColors.Divider)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            demoLabel?.let { Text(it, color = AppColors.PurpleSoft, fontSize = 12.sp) }
-            Text(messageStatusLabel(card.status), color = AppColors.PurpleSoft, fontSize = 12.sp)
+            demoLabel?.let { Text(it, color = AppColors.PurpleSoft, fontSize = 14.sp) }
+            Text(messageStatusLabel(card.status), color = AppColors.PurpleSoft, fontSize = 14.sp)
             Text(card.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Text(card.text, color = Color(0xFFCBD5E1))
             if (card.recommendation.isNotBlank()) Text(card.recommendation, color = Color.White)
             val date = card.updatedDate ?: card.evaluationDate
             val formattedDate = runCatching { LocalDate.parse(date).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) }.getOrDefault(date)
-            Text("${if (card.updatedDate != null) "Actualizado" else "Evaluado"}: $formattedDate", color = Color(0xFF94A3B8), fontSize = 12.sp)
-            if (!card.correctedDates.isNullOrEmpty()) Text("Incluye correcciones de datos registrados.", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+            Text("${if (card.updatedDate != null) "Actualizado" else "Evaluado"}: $formattedDate", color = Color(0xFF94A3B8), fontSize = 14.sp)
+            if (!card.correctedDates.isNullOrEmpty()) Text("Incluye correcciones de datos registrados.", color = Color(0xFFCBD5E1), fontSize = 14.sp)
             TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Ver menos" else "Ver detalle") }
             if (expanded) {
-                Text(card.measurementDetail, color = Color(0xFFCBD5E1), fontSize = 13.sp)
-                Text("Referencia desde ${card.openingReferenceStart} · Comparación desde ${card.comparisonRecentStart}", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                Text(card.measurementDetail, color = Color(0xFFCBD5E1), fontSize = 15.sp)
+                Text("Referencia desde ${card.openingReferenceStart} · Comparación desde ${card.comparisonRecentStart}", color = Color(0xFF94A3B8), fontSize = 14.sp)
             }
         }
     }
@@ -333,7 +333,7 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
                 Box(Modifier.weight(1f)) { NightMetricCard("Última actividad registrada", state.lastActivity ?: "Sin datos") }
             }
         }
-        state.informationMessage?.let { message -> item { Text(message, color = Color(0xFFCBD5E1), fontSize = 13.sp) } }
+        state.informationMessage?.let { message -> item { Text(message, color = Color(0xFFCBD5E1), fontSize = 15.sp) } }
         state.activeNightsThisWeek?.let { value -> item { NightMetricCard("Noches con actividad en los últimos 7 días", value.toString()) } }
         if (state.recentDays.isNotEmpty()) item {
             AdultSectionCard("Últimos días") {
@@ -373,13 +373,13 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
         item {
             AdultSectionCard("Patrones observados") {
                 state.informationMessage?.let { message ->
-                    Text(message, color = Color(0xFFCBD5E1), fontSize = 14.sp, lineHeight = 20.sp)
+                    Text(message, color = Color(0xFFCBD5E1), fontSize = 16.sp, lineHeight = 23.sp)
                 }
                 state.factors.forEach { factor ->
                     Row(verticalAlignment = Alignment.Top) {
                         Text(factor.icon, fontSize = 22.sp)
                         Spacer(Modifier.width(10.dp))
-                        Column { Text(factor.title, color = Color.White, fontWeight = FontWeight.Bold); Text(factor.description, color = Color(0xFFCBD5E1), fontSize = 13.sp, lineHeight = 19.sp) }
+                        Column { Text(factor.title, color = Color.White, fontWeight = FontWeight.Bold); Text(factor.description, color = Color(0xFFCBD5E1), fontSize = 15.sp, lineHeight = 22.sp) }
                     }
                 }
             }
@@ -394,10 +394,10 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
                         border = BorderStroke(1.dp, AppColors.Divider),
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(comparison.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text(comparison.value, color = Color(0xFFCBD5E1), fontSize = 14.sp, lineHeight = 20.sp)
+                            Text(comparison.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text(comparison.value, color = Color(0xFFCBD5E1), fontSize = 16.sp, lineHeight = 23.sp)
                             comparison.detail?.let { detail ->
-                                Text(detail, color = AppColors.PurpleSoft, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp)
+                                Text(detail, color = AppColors.PurpleSoft, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 23.sp)
                             }
                         }
                     }
@@ -409,7 +409,7 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
     }
 }
 
-@Composable private fun AdultContentHeader(title: String, subtitle: String) { Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold); Text(subtitle, color = Color(0xFF94A3B8), fontSize = 13.sp) } }
+@Composable private fun AdultContentHeader(title: String, subtitle: String) { Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold); Text(subtitle, color = Color(0xFF94A3B8), fontSize = 15.sp) } }
 @Composable private fun AdultSectionCard(title: String, content: @Composable ColumnScope.() -> Unit) { Card(colors = CardDefaults.cardColors(containerColor = AppColors.Card), border = BorderStroke(1.dp, AppColors.Divider), shape = RoundedCornerShape(18.dp)) { Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp); content() } } }
 @Composable private fun AdultApplicationRow(app: AdultAppUsageUiModel, maxMinutes: Int) {
     val visual = rememberApplicationVisualPresentation(AppUsage(app.name, app.packageName, app.minutes, icon = app.icon))
@@ -425,7 +425,7 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(visual.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(formatMinutes(app.minutes), color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(formatMinutes(app.minutes), color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
             LinearProgressIndicator({ app.minutes.toFloat() / maxMinutes.coerceAtLeast(1) }, Modifier.fillMaxWidth().height(7.dp), color = AppColors.PurpleSoft, trackColor = AppColors.Divider)
@@ -434,7 +434,7 @@ internal fun adultMessagesDemoLabel(state: AdultMessagesUiState): String? =
 }
 @Composable private fun UsageDistributionRow(icon: String, label: String, value: String, progress: Float) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Row(verticalAlignment = Alignment.CenterVertically) { if (icon.isNotEmpty()) { Text(icon, fontSize = 18.sp); Spacer(Modifier.width(8.dp)) }; Text(label, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Medium); Text(value, color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold) }; LinearProgressIndicator({ progress.coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(7.dp), color = AppColors.PurpleSoft, trackColor = AppColors.Divider) } }
 @Composable private fun ComparisonBar(label: String, minutes: Int, max: Int) = UsageDistributionRow("", label, formatMinutes(minutes), minutes.toFloat() / max.coerceAtLeast(1))
-@Composable private fun NightMetricCard(label: String, value: String) { Card(colors = CardDefaults.cardColors(containerColor = AppColors.Card), border = BorderStroke(1.dp, AppColors.Divider), shape = RoundedCornerShape(16.dp)) { Column(Modifier.fillMaxWidth().heightIn(min = 112.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) { Text(label.uppercase(), color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold); Text(value, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold) } } }
+@Composable private fun NightMetricCard(label: String, value: String) { Card(colors = CardDefaults.cardColors(containerColor = AppColors.Card), border = BorderStroke(1.dp, AppColors.Divider), shape = RoundedCornerShape(16.dp)) { Column(Modifier.fillMaxWidth().heightIn(min = 112.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) { Text(label.uppercase(), color = Color(0xFF94A3B8), fontSize = 13.sp, fontWeight = FontWeight.Bold); Text(value, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold) } } }
 private fun formatMinutes(minutes: Int): String = if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
 
 @Composable private fun AlertsScreen(
@@ -456,7 +456,7 @@ private fun formatMinutes(minutes: Int): String = if (minutes >= 60) "${minutes 
                     else -> "Información disponible para este perfil"
                 },
                 color = if (alertsDemo || demoAlert != null) AppColors.PurpleSoft else Color(0xFF94A3B8),
-                fontSize = 13.sp,
+                fontSize = 15.sp,
                 fontWeight = if (alertsDemo || demoAlert != null) FontWeight.Bold else FontWeight.Normal,
             )
         }
@@ -478,7 +478,7 @@ private fun formatMinutes(minutes: Int): String = if (minutes >= 60) "${minutes 
                 HorizontalDivider(color = AppColors.Divider)
                 Spacer(Modifier.height(2.dp))
                 Text("Otros estados para revisión", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("Escenarios alternativos; no son avisos activos adicionales.", color = Color(0xFF94A3B8), fontSize = 13.sp)
+                Text("Escenarios alternativos; no son avisos activos adicionales.", color = Color(0xFF94A3B8), fontSize = 15.sp)
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = { showReview = !showReview },
@@ -501,21 +501,21 @@ private fun formatMinutes(minutes: Int): String = if (minutes >= 60) "${minutes 
                 Surface(color = AppColors.Purple.copy(alpha = .18f), shape = RoundedCornerShape(10.dp)) { Text(alert.icon, Modifier.padding(9.dp), fontSize = 22.sp) }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(alert.type, color = AppColors.PurpleSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(alert.type, color = AppColors.PurpleSoft, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     if (alert.origin == AlertOrigin.DEMO_FICTITIOUS) {
                         Surface(color = Color(0xFF3B2D68), shape = RoundedCornerShape(50)) {
-                            Text(ALERTS_DEMO_CARD_LABEL, Modifier.padding(horizontal = 9.dp, vertical = 4.dp), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(ALERTS_DEMO_CARD_LABEL, Modifier.padding(horizontal = 9.dp, vertical = 4.dp), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
             alertStatusLabel(alert.displayStatus)?.let { status ->
-                Text(status, color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(status, color = Color(0xFFFBBF24), fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             Text(alert.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
-            Text(alert.description, color = Color(0xFFCBD5E1), fontSize = 14.sp, lineHeight = 21.sp)
+            Text(alert.description, color = Color(0xFFCBD5E1), fontSize = 16.sp, lineHeight = 24.sp)
             if (alert.detail.isNotBlank()) Surface(color = AppColors.Surface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, AppColors.Divider)) {
-                Text(alert.detail, Modifier.fillMaxWidth().padding(14.dp), color = Color(0xFFE2E8F0), fontSize = 13.sp, lineHeight = 20.sp)
+                Text(alert.detail, Modifier.fillMaxWidth().padding(14.dp), color = Color(0xFFE2E8F0), fontSize = 15.sp, lineHeight = 23.sp)
             }
             if (alert.periods.isNotBlank()) AlertDetail("PERÍODOS", alert.periods)
             alert.evaluatedAt?.let { AlertDetail("EVALUADO", it) }
@@ -523,8 +523,8 @@ private fun formatMinutes(minutes: Int): String = if (minutes >= 60) "${minutes 
             if (alert.limitation.isNotBlank()) AlertDetail("LÍMITES", alert.limitation)
             if (alert.recommendation.isNotBlank()) {
                 HorizontalDivider(color = AppColors.Divider)
-                Text("SUGERENCIA", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text(alert.recommendation, color = Color(0xFFCBD5E1), fontSize = 14.sp, lineHeight = 21.sp)
+                Text("SUGERENCIA", color = Color(0xFF94A3B8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(alert.recommendation, color = Color(0xFFCBD5E1), fontSize = 16.sp, lineHeight = 24.sp)
             }
             if (onClick != null) Text("Ver análisis →", color = AppColors.PurpleSoft, fontWeight = FontWeight.Bold)
         }
@@ -533,8 +533,8 @@ private fun formatMinutes(minutes: Int): String = if (minutes >= 60) "${minutes 
 
 @Composable private fun AlertDetail(label: String, text: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Text(text, color = Color(0xFFCBD5E1), fontSize = 13.sp, lineHeight = 19.sp)
+        Text(label, color = Color(0xFF94A3B8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(text, color = Color(0xFFCBD5E1), fontSize = 15.sp, lineHeight = 22.sp)
     }
 }
 
@@ -542,7 +542,7 @@ private fun formatMinutes(minutes: Int): String = if (minutes >= 60) "${minutes 
     Surface(color = AppColors.Card, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, AppColors.Divider)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(title, color = Color.White, fontWeight = FontWeight.Bold)
-            Text(text, color = Color(0xFFCBD5E1), fontSize = 13.sp, lineHeight = 19.sp)
+            Text(text, color = Color(0xFFCBD5E1), fontSize = 15.sp, lineHeight = 22.sp)
         }
     }
 }

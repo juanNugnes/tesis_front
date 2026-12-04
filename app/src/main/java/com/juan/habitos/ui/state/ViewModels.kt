@@ -10,6 +10,7 @@ import com.juan.habitos.ui.components.resolveApplicationDisplayName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -301,30 +302,91 @@ class AdultAuthViewModel(private val authRepository: AuthRepository, private val
     companion object { fun isValidEmail(value: String) = value.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) }
 }
 
-data class LinkDeviceUiState(val code: String = "", val profiles: List<Profile> = emptyList(), val foundProfile: Profile? = null, val errorMessage: String? = null, val loading: Boolean = false, val loaded: Boolean = false, val authenticationRequired: Boolean = false)
-class LinkDeviceViewModel(private val repository: LinkRepository) : ViewModel() {
-    private val _state = MutableStateFlow(LinkDeviceUiState()); val state = _state.asStateFlow()
-    init { refreshProfiles() }
-    fun code(value: String) { _state.update { it.copy(code = value.filter(Char::isDigit).take(6), errorMessage = null, foundProfile = null) } }
-    fun refreshProfiles() = viewModelScope.launch {
-        _state.update { it.copy(loading = true, errorMessage = null, authenticationRequired = false) }
-        try { _state.update { it.copy(profiles = repository.profiles(), loading = false, loaded = true) } }
-        catch (exception: CancellationException) { throw exception }
-        catch (exception: AdultAuthenticationRequiredException) { _state.update { it.copy(loading = false, loaded = true, authenticationRequired = true, errorMessage = "La sesión adulta venció. Iniciá sesión nuevamente.") } }
-        catch (exception: AdultAuthorizationException) { _state.update { it.copy(loading = false, loaded = true, errorMessage = "No tenés permiso para consultar estos perfiles.") } }
-        catch (_: Exception) { _state.update { it.copy(loading = false, loaded = true, errorMessage = "No pudimos cargar los perfiles vinculados.") } }
+data class LinkDeviceUiState(
+    val code: String = "",
+    val profiles: List<Profile> = emptyList(),
+    val foundProfile: Profile? = null,
+    val errorMessage: String? = null,
+    val profilesErrorMessage: String? = null,
+    val loading: Boolean = false,
+    val linking: Boolean = false,
+    val loaded: Boolean = false,
+    val authenticationRequired: Boolean = false,
+) {
+    val showEmptyProfiles: Boolean get() = loaded && !loading && !authenticationRequired &&
+        profilesErrorMessage == null && profiles.isEmpty()
+}
+
+class LinkDeviceViewModel(
+    private val repository: LinkRepository,
+    adultCredentials: AdultCredentialStore? = null,
+) : ViewModel() {
+    private val _state = MutableStateFlow(LinkDeviceUiState())
+    val state = _state.asStateFlow()
+    private val refreshes = MutableStateFlow(0)
+
+    init {
+        viewModelScope.launch {
+            var previousCredential: String? = null
+            combine(refreshes, adultCredentials?.adultAccessToken?.distinctUntilChanged() ?: flowOf(null)) { _, credential -> credential }
+                .collectLatest { credential ->
+                    val sessionChanged = credential != previousCredential
+                    previousCredential = credential
+                    _state.update { current ->
+                        if (sessionChanged) LinkDeviceUiState(loading = true)
+                        else current.copy(loading = true, profilesErrorMessage = null, authenticationRequired = false)
+                    }
+                    try {
+                        // Never suspend inside StateFlow.update: its transform can be retried.
+                        val profiles = repository.profiles()
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        _state.update { it.copy(profiles = profiles, loading = false, loaded = true,
+                            profilesErrorMessage = null, authenticationRequired = false) }
+                    } catch (exception: CancellationException) { throw exception }
+                    catch (exception: Exception) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        _state.update { it.copy(loading = false,
+                            authenticationRequired = exception is AdultAuthenticationRequiredException,
+                            profilesErrorMessage = when (exception) {
+                                is AdultAuthenticationRequiredException -> "La sesión adulta venció. Iniciá sesión nuevamente."
+                                is AdultAuthorizationException -> "No tenés permiso para consultar estos perfiles."
+                                else -> "No pudimos cargar los perfiles vinculados. Revisá la conexión e intentá nuevamente."
+                            }) }
+                    }
+                }
+        }
     }
-    fun find() = viewModelScope.launch {
-        if (!state.value.code.matches(Regex("\\d{6}"))) return@launch
-        _state.update { it.copy(loading = true, errorMessage = null) }
-        try {
-            val profile = repository.findProfile(state.value.code)
-            _state.update { it.copy(foundProfile = profile, errorMessage = if (profile == null) "El código no es válido o venció. Generá uno nuevo e intentá nuevamente." else null, loading = false) }
-        } catch (exception: CancellationException) { throw exception }
-        catch (exception: AdultAuthenticationRequiredException) { _state.update { it.copy(loading = false, authenticationRequired = true, errorMessage = "La sesión adulta venció. Iniciá sesión nuevamente.") } }
-        catch (exception: AdultLinkException) { _state.update { it.copy(loading = false, errorMessage = if (exception.reason == AdultLinkFailureReason.REVOKED_LINK) "No pudimos volver a vincular este perfil automáticamente." else "El código no es válido o venció. Generá uno nuevo e intentá nuevamente.") } }
-        catch (exception: AdultAuthorizationException) { _state.update { it.copy(loading = false, errorMessage = "No tenés permiso para vincular este perfil.") } }
-        catch (_: Exception) { _state.update { it.copy(loading = false, errorMessage = "No pudimos vincular el perfil. Intentá nuevamente.") } }
+
+    fun code(value: String) { _state.update { it.copy(code = value.filter(Char::isDigit).take(6), errorMessage = null, foundProfile = null) } }
+    fun refreshProfiles() {
+        if (!state.value.loading && !state.value.linking) refreshes.update { it + 1 }
+    }
+
+    fun find() {
+        val current = state.value
+        if (!current.code.matches(Regex("\\d{6}")) || current.loading || current.linking) return
+        _state.update { it.copy(linking = true, errorMessage = null) }
+        viewModelScope.launch {
+            var linked = false
+            try {
+                val profile = repository.findProfile(current.code)
+                linked = profile != null
+                _state.update { it.copy(foundProfile = profile,
+                    errorMessage = if (profile == null) "El código no es válido o venció. Generá uno nuevo e intentá nuevamente." else null) }
+            } catch (exception: CancellationException) { throw exception }
+            catch (exception: Exception) { _state.update { it.copy(
+                authenticationRequired = exception is AdultAuthenticationRequiredException,
+                errorMessage = when (exception) {
+                    is AdultAuthenticationRequiredException -> "La sesión adulta venció. Iniciá sesión nuevamente."
+                    is AdultLinkException -> if (exception.reason == AdultLinkFailureReason.REVOKED_LINK)
+                        "No pudimos volver a vincular este perfil automáticamente."
+                        else "El código no es válido o venció. Generá uno nuevo e intentá nuevamente."
+                    is AdultAuthorizationException -> "No tenés permiso para vincular este perfil."
+                    else -> "No pudimos vincular el perfil. Intentá nuevamente."
+                }) }
+            } finally { _state.update { it.copy(linking = false) } }
+            if (linked) refreshProfiles()
+        }
     }
     fun confirm(onLinked: () -> Unit) { state.value.foundProfile?.let { open(it, onLinked) } }
     fun open(profile: Profile, onLinked: () -> Unit) = viewModelScope.launch {
@@ -641,7 +703,14 @@ class ChildViewModel(
             }
         }
     }
-    fun onPreferencesUpdated() { loadActivitySuggestions() }
+    fun onPreferencesUpdated() {
+        if (state.value.activityState !is ActivityState.Running) loadActivitySuggestions()
+    }
+    // Also recheck when returning from another screen/app: preferences can have
+    // been completed on the adult's device. Eligibility still comes from the API.
+    fun onChildResumed() {
+        if (state.value.activityState == ActivityState.PreferencesRequired) loadActivitySuggestions()
+    }
     fun showAnotherActivity() {
         val current = (state.value.activityState as? ActivityState.Suggested)?.activity ?: return
         if (suggestedActivities.isEmpty()) return
