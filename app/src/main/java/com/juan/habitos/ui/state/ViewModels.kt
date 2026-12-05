@@ -888,10 +888,10 @@ data class AdultDashboardUiState(
     val attentionTab: AdultAttentionTabUiState = AdultAttentionTabUiState(),
 )
 
-internal fun formatLastNightActivity(instant: Instant?, timezone: String?): String? {
+internal fun formatLastNightActivity(instant: Instant?, timezone: String?, includeDate: Boolean = false): String? {
     if (instant == null || timezone.isNullOrBlank()) return null
     val zone = runCatching { ZoneId.of(timezone) }.getOrNull() ?: return null
-    return DateTimeFormatter.ofPattern("HH:mm").format(instant.atZone(zone))
+    return DateTimeFormatter.ofPattern(if (includeDate) "dd/MM · HH:mm" else "HH:mm").format(instant.atZone(zone))
 }
 
 internal fun dashboardDemoAttentionState(
@@ -942,6 +942,7 @@ class AdultViewModel(
     private val alertRepo: AlertRepository,
     alertsDemo: Boolean = false,
     private val dashboardDemo: Boolean = false,
+    private val now: () -> Instant = Instant::now,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         AdultDashboardUiState(alertsDemo = alertsDemo, dashboardDemoRequested = dashboardDemo),
@@ -998,13 +999,19 @@ class AdultViewModel(
                     ),
                     nightTab = AdultNightTabUiState(
                         bedtime = overview.nightWindowStart,
-                        restEnd = overview.nightWindowEnd.takeIf { dashboardDemoActive },
+                        restEnd = overview.nightWindowEnd,
                         usageAfterBedtimeMinutes = overview.usage.nightUsageMinutes,
                         lastActivity = if (dashboardDemoActive) dashboardDemoFixture.lastActivityLocalTime else {
                             formatLastNightActivity(
                                 overview.lastNightActivityAt,
                                 overview.lastNightActivityTimezone,
-                            ).takeIf { overview.usage.metricStatuses.lastNightActivityAt == UsageMetricStatus.MEASURED }
+                                includeDate = selectedPeriod == DashboardPeriod.WEEK ||
+                                    overview.lastNightActivityAt?.let { instant ->
+                                        overview.lastNightActivityTimezone?.let { zone ->
+                                            runCatching { instant.atZone(ZoneId.of(zone)).toLocalDate() != now().atZone(ZoneId.of(zone)).toLocalDate() }.getOrDefault(false)
+                                        }
+                                    } == true,
+                            ).takeIf { overview.lastNightActivityStatus == UsageMetricStatus.MEASURED }
                         },
                         informationMessage = if (dashboardDemoActive) null else {
                             overview.usage.informationMessage

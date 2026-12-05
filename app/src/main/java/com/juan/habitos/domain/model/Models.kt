@@ -69,6 +69,8 @@ data class UsageOverview(
     val recordCount: Int = 1,
     val lastNightActivityAt: Instant? = null,
     val lastNightActivityTimezone: String? = null,
+    // Confidence of the selected observation, separate from coverage of the period.
+    val lastNightActivityStatus: UsageMetricStatus = usage.metricStatuses.lastNightActivityAt,
 )
 data class Recommendation(val title: String, val description: String, val activity: String)
 data class ActivitySuggestion(
