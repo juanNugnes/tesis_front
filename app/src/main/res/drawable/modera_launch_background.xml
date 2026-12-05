@@ -1,0 +1,5 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/modera_start_background" />
+    <item android:width="224dp" android:height="224dp" android:gravity="center"
+        android:drawable="@drawable/modera_logo" />
+</layer-list>

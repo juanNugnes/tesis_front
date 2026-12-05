@@ -13,6 +13,7 @@ import com.juan.habitos.HabitosApplication
 import com.juan.habitos.data.remote.UsageSyncCoordinator
 import com.juan.habitos.data.remote.UsageSyncOutcome
 import com.juan.habitos.data.remote.UsageSyncStatus
+import com.juan.habitos.data.remote.UsageAuthorizationBlockReason
 import com.juan.habitos.domain.model.DeviceCredentials
 import com.juan.habitos.domain.model.DeviceIdentity
 import com.juan.habitos.domain.model.DeviceMode
@@ -114,11 +115,15 @@ class UsageWorkController(
         }
         val profileId = requireNotNull(eligibility.profileId)
         val token = requireNotNull(eligibility.credentials.accessToken)
-        if (coordinator.isAuthorizationPaused(profileId, token)) {
-            scheduler.cancel()
-            return null
+        return when (coordinator.authorizationPauseReason(profileId, token)) {
+            UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED ->
+                coordinator.reconcileMonitoringAuthorization(profileId, token)
+            null -> coordinator.synchronize()
+            else -> {
+                scheduler.cancel()
+                null
+            }
         }
-        return coordinator.synchronize()
     }
 
     private suspend fun currentEligibility(): UsageWorkEligibility {
@@ -137,7 +142,10 @@ class UsageWorkController(
         }
         val profileId = requireNotNull(eligibility.profileId)
         val token = requireNotNull(eligibility.credentials.accessToken)
-        if (coordinator.isAuthorizationPaused(profileId, token)) scheduler.cancel() else scheduler.ensureScheduled()
+        when (coordinator.authorizationPauseReason(profileId, token)) {
+            UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED, null -> scheduler.ensureScheduled()
+            else -> scheduler.cancel()
+        }
     }
 
     private fun safeUsageAccess() = runCatching(hasUsageAccess).getOrDefault(false)

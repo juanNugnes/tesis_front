@@ -279,6 +279,31 @@ data class UsageDto(val profileId: String, val currentMinutes: Int, val expected
 data class AnalysisDto(val profileId: String, val summary: String)
 
 interface HabitsApi {
+    @POST("api/v1/profiles/{profileId}/weekly-declarations")
+    suspend fun createWeeklyDeclaration(
+        @Path("profileId") profileId: String,
+        @Header("Authorization") authorization: String,
+        @Body request: WeeklyDeclarationRequest,
+    ): WeeklyDeclarationDto = error("Not implemented")
+    @GET("api/v1/profiles/{profileId}/weekly-declarations")
+    suspend fun getWeeklyDeclarations(
+        @Path("profileId") profileId: String,
+        @Header("Authorization") authorization: String,
+    ): List<WeeklyDeclarationDto> = error("Not implemented")
+    @DELETE("api/v1/profiles/{profileId}/weekly-declarations/{declarationId}")
+    suspend fun revokeWeeklyDeclaration(
+        @Path("profileId") profileId: String,
+        @Path("declarationId") declarationId: String,
+        @Header("Authorization") authorization: String,
+    ): WeeklyDeclarationDto = error("Not implemented")
+    @POST("api/v1/profiles/{profileId}/child-offers/opportunities")
+    suspend fun postAutomaticOpportunity(@Path("profileId") profileId: String, @Header("Authorization") authorization: String, @Body request: AutomaticOpportunityRequest): AutomaticOpportunityResponseDto = error("Not implemented")
+    @POST("api/v1/profiles/{profileId}/child-offers/opportunities/events")
+    suspend fun postAutomaticOfferEvent(@Path("profileId") profileId: String, @Header("Authorization") authorization: String, @Body request: AutomaticOfferEventRequest): AutomaticOfferEventReceiptDto = error("Not implemented")
+    @GET("api/v1/profiles/{profileId}/child-offers/settings")
+    suspend fun getAutomaticOfferSettings(@Path("profileId") profileId: String, @Header("Authorization") authorization: String): AutomaticOfferSettingsDto = error("Not implemented")
+    @PUT("api/v1/profiles/{profileId}/child-offers/settings")
+    suspend fun putAutomaticOfferSettings(@Path("profileId") profileId: String, @Header("Authorization") authorization: String, @Body request: AutomaticOfferSettingsRequest): AutomaticOfferSettingsDto = error("Not implemented")
     @GET("api/v1/profiles/{profileId}/experimental-pmum/latest")
     suspend fun latestParentalScreenTime(@Path("profileId") profileId: String, @Header("Authorization") authorization: String): ParentalScreenTimeReviewDto = error("Not implemented")
     @POST("api/v1/profiles/{profileId}/experimental-pmum/responses")
@@ -339,6 +364,18 @@ interface HabitsApi {
         @Header("Authorization") authorization: String,
         @Body usage: UsageSnapshotRequest,
     ): UsageWriteResultDto = error("Not implemented")
+    @POST("api/v1/profiles/{profileId}/historical-submissions")
+    suspend fun postHistoricalSubmission(
+        @Path("profileId") profileId: String,
+        @Header("Authorization") authorization: String,
+        @Body request: HistoricalSubmissionRequest,
+    ): retrofit2.Response<HistoricalSubmissionResponse> = error("Not implemented")
+    @POST("api/v1/profiles/{profileId}/historical-submissions/{submissionId}/retry")
+    suspend fun retryHistoricalSubmission(
+        @Path("profileId") profileId: String,
+        @Path("submissionId") submissionId: String,
+        @Header("Authorization") authorization: String,
+    ): retrofit2.Response<HistoricalSubmissionResponse> = error("Not implemented")
     @GET("api/v1/profiles/{profileId}/usage")
     suspend fun getUsageRange(
         @Path("profileId") profileId: String,
@@ -364,11 +401,31 @@ object HabitsApiClient {
             .addConverterFactory(GsonConverterFactory.create(GsonBuilder().serializeNulls().create()))
             .build().create(HabitsApi::class.java)
     }
+    /** Raw F12 evidence is retried only by the explicit idempotent transport coordinator. */
+    val f12EvidenceApi: F12EvidenceApi by lazy {
+        Retrofit.Builder().baseUrl(BuildConfig.API_BASE_URL)
+            .client(okhttp3.OkHttpClient.Builder().retryOnConnectionFailure(false).build())
+            .addConverterFactory(GsonConverterFactory.create(GsonBuilder().serializeNulls().create()))
+            .build().create(F12EvidenceApi::class.java)
+    }
+    /** Revision-creating declarations are never retried implicitly by OkHttp. */
+    val weeklyDeclarationsApi: HabitsApi by lazy {
+        Retrofit.Builder().baseUrl(BuildConfig.API_BASE_URL)
+            .client(okhttp3.OkHttpClient.Builder().retryOnConnectionFailure(false).build())
+            .addConverterFactory(GsonConverterFactory.create(GsonBuilder().serializeNulls().create()))
+            .build().create(HabitsApi::class.java)
+    }
     val adultMessagesApi: AdultMessagesApi by lazy {
         Retrofit.Builder()
             .baseUrl(BuildConfig.API_BASE_URL)
             .addConverterFactory(GsonConverterFactory.create())
             .build().create(AdultMessagesApi::class.java)
+    }
+    val adultHistoricalEvaluationsApi: AdultHistoricalEvaluationsApi by lazy {
+        Retrofit.Builder()
+            .baseUrl(BuildConfig.API_BASE_URL)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build().create(AdultHistoricalEvaluationsApi::class.java)
     }
     val api: HabitsApi by lazy {
         Retrofit.Builder()

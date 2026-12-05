@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType
 import okhttp3.ResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
@@ -87,8 +88,25 @@ private fun workRequest() = UsageSnapshotRequest(
     nightWindow = null,
 )
 
+private fun workRead() = DailyUsageReadDto(
+    id = "usage-1", profileId = "profile-1", date = "2026-10-16",
+    totalUsageMinutes = 10, sessionCount = 1, nightUsageMinutes = 0,
+    maxSessionMinutes = 10, unlockCount = 1, applications = emptyList(),
+    metricStatuses = UsageMetricStatusesDto("MEASURED", "MEASURED", "MEASURED", "MEASURED", "MEASURED", "MEASURED"),
+    coverageStatus = "UNKNOWN", periodStartAt = "2026-10-16T03:00:00Z",
+    periodEndAt = "2026-10-16T20:00:00Z", timezone = "America/Argentina/Buenos_Aires",
+    durationUnit = "MINUTES", measurementMethod = "ANDROID_USAGE_EVENTS",
+    calculationVersion = "android-collector-1.2", nightWindow = null,
+    periodsUniform = true, sourceCount = 1,
+    createdAt = "2026-10-16T20:00:00Z", updatedAt = "2026-10-16T20:00:00Z",
+)
+
 private fun forbidden() = HttpException(
     Response.error<Unit>(403, ResponseBody.create(MediaType.parse("application/json"), "{\"detail\":\"device disabled\"}"))
+)
+
+private fun monitoringForbidden() = HttpException(
+    Response.error<Unit>(403, ResponseBody.create(MediaType.parse("application/json"), "{\"detail\":\"monitoring consent required\"}"))
 )
 
 private fun workCoordinator(
@@ -191,5 +209,34 @@ class UsageSyncWorkTest {
         assertEquals(UsageQueueEntryState.PENDING, queue.queue.entries.single().state)
         assertEquals("snapshot-1", queue.queue.entries.single().request.snapshotId)
         assertEquals(1, scheduler.scheduled)
+    }
+
+    @Test fun `monitoring pause remains scheduled and worker reconciles remote consent after restart`() = runTest {
+        val profiles = WorkProfileStore()
+        val session = WorkSessionStore()
+        val identity = WorkIdentityStore()
+        val queue = WorkQueueStore()
+        val scheduler = RecordingScheduler()
+        var authorized = false
+        val sent = mutableListOf<UsageSnapshotRequest>()
+        val api = workApi { name, args ->
+            if (name != "postUsageSnapshot") error("Unexpected $name")
+            sent += args[2] as UsageSnapshotRequest
+            if (!authorized) throw monitoringForbidden()
+            UsageWriteResultDto("created", workRead())
+        }
+        val sync = workCoordinator(profiles, identity, queue, api)
+        val controller = UsageWorkController(session, profiles, identity, { true }, scheduler, sync)
+
+        assertEquals(UsageSyncStatus.AUTHORIZATION_PAUSED, sync.synchronize().status)
+        controller.reconcile()
+        assertEquals(1, scheduler.scheduled)
+        assertEquals(0, scheduler.cancelled)
+
+        authorized = true
+        assertEquals(UsageSyncStatus.SYNCED, controller.synchronizeFromWorker()?.status)
+        assertEquals(2, sent.size)
+        assertEquals(sent[0], sent[1])
+        assertTrue(queue.queue.entries.isEmpty())
     }
 }

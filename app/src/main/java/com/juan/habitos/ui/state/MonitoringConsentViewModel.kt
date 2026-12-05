@@ -79,7 +79,6 @@ class MonitoringConsentViewModel(
                     privacyNoticeVersion = PRIVACY_NOTICE_VERSION,
                     purposes = setOf(USAGE_MONITORING_PURPOSE),
                 )
-                onMonitoringAuthorized(profileId)
                 load()
             } catch (exception: CancellationException) {
                 throw exception
@@ -141,6 +140,9 @@ class MonitoringConsentViewModel(
             val currentConsent = if (verification.status == RepresentativeVerificationStatus.APPROVED) {
                 repository.getCurrentConsent(profileId)
             } else null
+            if (currentConsent?.status == MonitoringConsentStatus.ACTIVE) {
+                onMonitoringAuthorized(profileId)
+            }
             _state.update {
                 it.copy(
                     loading = false,

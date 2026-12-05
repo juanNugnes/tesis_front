@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Habitos" parent="Theme.Habitos.Base">
+        <item name="android:windowSplashScreenBackground">@color/modera_start_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/modera_splash_icon</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    </style>
+</resources>

@@ -120,6 +120,16 @@ class MonitoringConsentViewModelTest {
         assertTrue(viewModel.state.value.canGrant)
     }
 
+    @Test fun `active consent discovered remotely resumes only the confirmed profile`() = runTest(dispatcher) {
+        val repository = TestMonitoringConsentRepository(current = activeConsent())
+        val resumedProfiles = mutableListOf<String>()
+        val viewModel = MonitoringConsentViewModel(repository, "profile-1", demoMode = false) { resumedProfiles += it }
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.monitoringEnabled)
+        assertEquals(listOf("profile-1"), resumedProfiles)
+    }
+
     @Test fun `explicit grant sends fixed version and purpose then reloads backend state`() = runTest(dispatcher) {
         val repository = TestMonitoringConsentRepository()
         val resumedProfiles = mutableListOf<String>()

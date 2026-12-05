@@ -113,6 +113,50 @@ class ProfileContextViewModelTest {
         assertEquals(0, repository.activeCalls)
     }
 
+    @Test fun `failed initial list is not reported empty and retry restores saved contexts`() = runTest(dispatcher) {
+        val saved = viewModelContext()
+        val repository = TestProfileContextRepository().apply { failureOn = "get"; refreshed = listOf(saved) }
+        val viewModel = ProfileContextViewModel(repository, demoMode = false)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.listLoaded)
+        assertFalse(viewModel.state.value.showEmptyContexts)
+
+        repository.failureOn = null
+        viewModel.refresh()
+        viewModel.refresh()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.listLoaded)
+        assertFalse(viewModel.state.value.showEmptyContexts)
+        assertEquals(listOf(saved), viewModel.state.value.contexts)
+        assertEquals(2, repository.refreshCalls)
+        assertEquals(0, repository.createCalls)
+    }
+
+    @Test fun `empty list appears only after successful remote query`() = runTest(dispatcher) {
+        val viewModel = ProfileContextViewModel(TestProfileContextRepository(), demoMode = false)
+        assertFalse(viewModel.state.value.showEmptyContexts)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.showEmptyContexts)
+    }
+
+    @Test fun `refresh preserves unsaved edits and restores all saved fields on edit`() = runTest(dispatcher) {
+        val saved = viewModelContext()
+        val repository = TestProfileContextRepository(listOf(saved))
+        val viewModel = ProfileContextViewModel(repository, demoMode = false)
+        advanceUntilIdle()
+        viewModel.beginEdit(saved)
+        assertEquals(saved.type, viewModel.state.value.form?.type)
+        assertEquals(saved.startDate, viewModel.state.value.form?.startDate)
+        assertEquals(saved.endDate, viewModel.state.value.form?.endDate)
+        assertEquals(saved.description, viewModel.state.value.form?.description)
+        viewModel.description("Pending edit")
+        val form = viewModel.state.value.form
+        viewModel.refresh()
+        advanceUntilIdle()
+        assertEquals(form, viewModel.state.value.form)
+        assertEquals(0, repository.updateCalls)
+    }
+
     @Test fun `create closes form and appends saved context`() = runTest(dispatcher) {
         val repository = TestProfileContextRepository()
         val viewModel = ProfileContextViewModel(repository, demoMode = true)

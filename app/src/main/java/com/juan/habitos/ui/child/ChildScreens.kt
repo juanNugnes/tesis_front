@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.*
 import com.juan.habitos.domain.model.AppUsage
 import com.juan.habitos.R
 import com.juan.habitos.domain.model.UsageMetricStatus
+import com.juan.habitos.data.mock.DASHBOARD_DEMO_LABEL
 import com.juan.habitos.ui.components.*
 import com.juan.habitos.ui.state.*
 import com.juan.habitos.ui.theme.*
@@ -48,7 +49,7 @@ private val ChildBorderColor = Color.White.copy(alpha = .20f)
         item { ChildHeader(state, onLock) }
         item { DaySceneCard(state.profile.avatar, state.chosenActivities ?: 0, state.showCompletionCelebration, state.completionCelebrationId) }
         item { DayUsageSummary(state.usage.currentMinutes, state.habitualUsageMinutes, state.usage.informationMessage) }
-        item { ChildUsageDetails(state.usage.sessionCount, state.apps, state.applicationsStatus) }
+        item { ChildUsageDetails(state.usage.sessionCount, state.apps, state.applicationsStatus, state.dashboardDemoActive) }
         item { ActivitySuggestionCard(state.profile.avatar, state.activityState, state.selectionRegistrationFailed, onAnotherActivity, onStartActivity, onFinishActivity, onRetryActivity, onRetrySelection, onCompletePreferences) }
         if (state.periodUsage.isNotEmpty()) item { DayPeriodUsageCard(state.periodUsage) }
         item { ActivityHistory(state.chosenActivities) }
@@ -104,7 +105,7 @@ internal fun dayUsageMessage(todayMinutes: Int?, habitualMinutes: Int?, informat
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Así viene tu día", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
             AnimatedContent(targetState = timeVisible, label = "day-usage-visibility") { visible ->
-                Text(dayUsageMessage(todayMinutes, habitualMinutes, informationMessage, visible), color = Color.White.copy(.82f), lineHeight = 20.sp)
+                Text(dayUsageMessage(todayMinutes, habitualMinutes, informationMessage, visible), color = Color.White.copy(.82f), lineHeight = 23.sp)
             }
             if (todayMinutes != null) {
                 TextButton(onClick = { timeVisible = !timeVisible }, contentPadding = PaddingValues(horizontal = 0.dp)) {
@@ -147,19 +148,27 @@ internal fun childSessionSummary(sessionCount: Int?): String = when (sessionCoun
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(visual.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(formatMinutesLong(app.minutes), color = Color(0xFFFFE08A), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(formatMinutesLong(app.minutes), color = Color(0xFFFFE08A), fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
         }
     }
 }
 
-@Composable private fun ChildUsageDetails(sessionCount: Int?, apps: List<AppUsage>?, applicationsStatus: UsageMetricStatus) {
+@Composable private fun ChildUsageDetails(
+    sessionCount: Int?,
+    apps: List<AppUsage>?,
+    applicationsStatus: UsageMetricStatus,
+    dashboardDemoActive: Boolean,
+) {
     var showAll by rememberSaveable(apps?.size) { mutableStateOf(false) }
     val sortedApps = remember(apps) { apps?.sortedByDescending(AppUsage::minutes) }
     val displayedApps = remember(apps, showAll) { visibleApplications(apps.orEmpty(), showAll) }
     ChildCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Tus aplicaciones de hoy", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            if (dashboardDemoActive) {
+                Text(DASHBOARD_DEMO_LABEL, color = Color(0xFFFFE08A), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
             Surface(color = Color.White.copy(.08f), shape = RoundedCornerShape(14.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("◷", color = Color(0xFFFFE08A), fontSize = 18.sp)
@@ -172,7 +181,7 @@ internal fun childSessionSummary(sessionCount: Int?): String = when (sessionCoun
                 }
             }
             applicationsStateMessage(sortedApps, applicationsStatus)?.let { message ->
-                Text(message, color = Color.White.copy(.72f), lineHeight = 20.sp)
+                Text(message, color = Color.White.copy(.72f), lineHeight = 23.sp)
             } ?: displayedApps.forEach { app -> ChildApplicationRow(app) }
             if (sortedApps != null && shouldShowApplicationExpansion(sortedApps.size)) {
                 TextButton(onClick = { showAll = !showAll }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
@@ -183,14 +192,14 @@ internal fun childSessionSummary(sessionCount: Int?): String = when (sessionCoun
     }
 }
 
-@Composable fun DayPeriodUsageCard(periods: List<DayPeriodUsageUiModel>) { var selected by rememberSaveable { mutableStateOf<DayPeriod?>(null) }; ChildCard { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { Text("Momentos de tu día", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp); Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(9.dp)) { periods.forEachIndexed { index, period -> DayPeriodItem(period, selected == period.period, selected != null, index, Modifier.weight(1f)) { selected = if (selected == period.period) null else period.period } } }; AnimatedContent(targetState = selected, transitionSpec = { fadeIn(tween(220)) + expandVertically() togetherWith fadeOut(tween(140)) + shrinkVertically() }, label = "period-detail") { selectedPeriod -> periods.firstOrNull { it.period == selectedPeriod }?.let { item -> val label = periodPresentation(item.period).second; Text("$label\nUsaste el celu ${formatMinutesLong(item.minutes)}.", Modifier.fillMaxWidth().background(Color.White.copy(.10f), RoundedCornerShape(12.dp)).padding(12.dp), color = Color.White, fontWeight = FontWeight.Medium, lineHeight = 21.sp) } } } } }
+@Composable fun DayPeriodUsageCard(periods: List<DayPeriodUsageUiModel>) { var selected by rememberSaveable { mutableStateOf<DayPeriod?>(null) }; ChildCard { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { Text("Momentos de tu día", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp); Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(9.dp)) { periods.forEachIndexed { index, period -> DayPeriodItem(period, selected == period.period, selected != null, index, Modifier.weight(1f)) { selected = if (selected == period.period) null else period.period } } }; AnimatedContent(targetState = selected, transitionSpec = { fadeIn(tween(220)) + expandVertically() togetherWith fadeOut(tween(140)) + shrinkVertically() }, label = "period-detail") { selectedPeriod -> periods.firstOrNull { it.period == selectedPeriod }?.let { item -> val label = periodPresentation(item.period).second; Text("$label\nUsaste el celu ${formatMinutesLong(item.minutes)}.", Modifier.fillMaxWidth().background(Color.White.copy(.10f), RoundedCornerShape(12.dp)).padding(12.dp), color = Color.White, fontWeight = FontWeight.Medium, lineHeight = 24.sp) } } } } }
 @Composable fun DayPeriodItem(item: DayPeriodUsageUiModel, selected: Boolean, hasSelection: Boolean, index: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val (icon, label) = periodPresentation(item.period)
     val idle = rememberInfiniteTransition(label = "period-$index")
     val floatingOffset by idle.animateFloat(-2.5f, 2.5f, infiniteRepeatable(tween(3200 + index * 550, easing = FastOutSlowInEasing, delayMillis = index * 180), RepeatMode.Reverse), label = "period-float-$index")
     val scale by animateFloatAsState(if (selected) 1.06f else if (hasSelection) .95f else 1f, tween(220, easing = FastOutSlowInEasing), label = "period-scale")
     val emphasis by animateFloatAsState(if (hasSelection && !selected) .68f else 1f, tween(220), label = "period-emphasis")
-    Surface(onClick = onClick, modifier = modifier.height(96.dp).graphicsLayer { translationY = floatingOffset; scaleX = scale; scaleY = scale; alpha = emphasis }, color = if (selected) Color(0xFFFFD166).copy(.28f) else Color.White.copy(.10f), shape = RoundedCornerShape(30.dp), border = BorderStroke(1.dp, if (selected) Color(0xFFFFE08A) else Color.White.copy(.16f))) { Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Text(icon, fontSize = 27.sp); Spacer(Modifier.height(6.dp)); Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) } }
+    Surface(onClick = onClick, modifier = modifier.heightIn(min = 96.dp).graphicsLayer { translationY = floatingOffset; scaleX = scale; scaleY = scale; alpha = emphasis }, color = if (selected) Color(0xFFFFD166).copy(.28f) else Color.White.copy(.10f), shape = RoundedCornerShape(30.dp), border = BorderStroke(1.dp, if (selected) Color(0xFFFFE08A) else Color.White.copy(.16f))) { Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Text(icon, fontSize = 27.sp); Spacer(Modifier.height(6.dp)); Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) } }
 }
 private fun periodPresentation(period: DayPeriod) = when (period) { DayPeriod.MORNING -> "🌅" to "Mañana"; DayPeriod.AFTERNOON -> "☀️" to "Tarde"; DayPeriod.NIGHT -> "🌙" to "Noche" }
 
@@ -249,9 +258,9 @@ fun activityUnavailablePresentation(state: ActivityState, navigationAvailable: B
                     modifier = Modifier.padding(top = 2.dp).size(20.dp), tint = Color(0xFFB9F6D1))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("$headline.", color = Color(0xFFB9F6D1), fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold, lineHeight = 21.sp, softWrap = true)
-                    Text("$clarification.", color = Color.White.copy(.82f), fontSize = 14.sp,
-                        lineHeight = 20.sp, softWrap = true)
+                        fontWeight = FontWeight.SemiBold, lineHeight = 24.sp, softWrap = true)
+                    Text("$clarification.", color = Color.White.copy(.82f), fontSize = 16.sp,
+                        lineHeight = 23.sp, softWrap = true)
                 }
             }
         }
@@ -262,8 +271,8 @@ fun activityUnavailablePresentation(state: ActivityState, navigationAvailable: B
 
 @Composable private fun SelectionRetry(onRetry: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("No pudimos guardar tu elección.", Modifier.weight(1f), color = Color.White.copy(.68f), fontSize = 12.sp)
-        TextButton(onClick = onRetry) { Text("Reintentar", color = Color(0xFFFFE08A), fontSize = 12.sp) }
+        Text("No pudimos guardar tu elección.", Modifier.weight(1f), color = Color.White.copy(.68f), fontSize = 14.sp)
+        TextButton(onClick = onRetry) { Text("Reintentar", color = Color(0xFFFFE08A), fontSize = 14.sp) }
     }
 }
 
@@ -346,7 +355,7 @@ internal fun activityHistoryPresentation(chosenActivities: Int?) = ActivityHisto
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ActivityHistoryHeading(presentation)
-                    Text(presentation.description, color = Color(0xFF497C66), fontSize = 14.sp, lineHeight = 20.sp)
+                    Text(presentation.description, color = Color(0xFF497C66), fontSize = 16.sp, lineHeight = 23.sp)
                 }
             }
         }
@@ -384,4 +393,4 @@ internal fun activityHistoryPresentation(chosenActivities: Int?) = ActivityHisto
 @Composable internal fun ChildCard(containerColor: Color = ChildCardColor, borderColor: Color = ChildBorderColor, content: @Composable () -> Unit) { Card(colors = CardDefaults.cardColors(containerColor = containerColor), border = BorderStroke(1.dp, borderColor), shape = RoundedCornerShape(24.dp)) { Box(Modifier.fillMaxWidth().padding(18.dp)) { content() } } }
 private fun formatMinutesLong(minutes: Int): String = if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
 
-@Composable fun AdultPinScreen(state: PinUiState, onDigit: (Int) -> Unit, onDelete: () -> Unit, onBack: () -> Unit) { Column(Modifier.fillMaxSize().background(AppColors.Surface).statusBarsPadding().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Text("👤", color = AppColors.PurpleSoft, fontSize = 58.sp); Spacer(Modifier.height(22.dp)); Text("Panel del adulto", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold); Text("Ingresá tu PIN de 4 dígitos", color = Color(0xFFCBD5E1)); Spacer(Modifier.height(30.dp)); PinDots(state.digits.length, state.error, emptyColor = Color(0xFF64748B), filledColor = AppColors.PurpleSoft); if (state.error) Text("PIN incorrecto. Intentá nuevamente.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp)); Spacer(Modifier.height(30.dp)); NumericPinKeyboard(onDigit, onDelete, highContrastDark = true); Spacer(Modifier.height(28.dp)); TextButton(onBack) { Text("← Volver", color = Color(0xFFCBD5E1)) } } }
+@Composable fun AdultPinScreen(state: PinUiState, onDigit: (Int) -> Unit, onDelete: () -> Unit, onBack: () -> Unit) { Column(Modifier.fillMaxSize().background(AppColors.Surface).statusBarsPadding().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Text("👤", color = AppColors.PurpleSoft, fontSize = 58.sp); Spacer(Modifier.height(22.dp)); Text("Panel del adulto", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold); Text("Ingresá tu PIN de 4 dígitos", color = Color(0xFFCBD5E1)); Spacer(Modifier.height(30.dp)); PinDots(state.digits.length, state.error, emptyColor = Color(0xFF64748B), filledColor = AppColors.PurpleSoft); if (state.error) Text("PIN incorrecto. Intentá nuevamente.", color = MaterialTheme.colorScheme.error, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp)); Spacer(Modifier.height(30.dp)); NumericPinKeyboard(onDigit, onDelete, highContrastDark = true); Spacer(Modifier.height(28.dp)); TextButton(onBack) { Text("← Volver", color = Color(0xFFCBD5E1)) } } }

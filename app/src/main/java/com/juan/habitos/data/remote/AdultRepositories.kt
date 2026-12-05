@@ -1,10 +1,12 @@
 package com.juan.habitos.data.remote
 
+import com.google.gson.JsonParser
 import com.juan.habitos.domain.model.AdultAccount
 import com.juan.habitos.domain.model.AdultOtpChallenge
 import com.juan.habitos.domain.model.Profile
 import com.juan.habitos.domain.repository.AdultAuthenticationRequiredException
 import com.juan.habitos.domain.repository.AdultAuthorizationException
+import com.juan.habitos.domain.repository.AdultAuthorizationFailureReason
 import com.juan.habitos.domain.repository.AdultCredentialStore
 import com.juan.habitos.domain.repository.AdultLinkException
 import com.juan.habitos.domain.repository.AdultLinkFailureReason
@@ -29,11 +31,22 @@ internal suspend fun <T> adultAuthenticatedRequest(
                 credentialStore.clearAdultAuthentication()
                 throw AdultAuthenticationRequiredException()
             }
-            403 -> throw AdultAuthorizationException()
+            403 -> throw AdultAuthorizationException(adultAuthorizationFailure(exception))
             else -> throw exception
         }
     }
 }
+
+private fun adultAuthorizationFailure(exception: HttpException): AdultAuthorizationFailureReason = runCatching {
+    val detail = JsonParser.parseString(exception.response()?.errorBody()?.string()).asJsonObject["detail"]
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+    when (detail) {
+        "Profile access denied" -> AdultAuthorizationFailureReason.PROFILE_ACCESS_DENIED
+        "Verified profile access required" -> AdultAuthorizationFailureReason.VERIFIED_PROFILE_REQUIRED
+        "Monitoring authorization is not active" -> AdultAuthorizationFailureReason.MONITORING_NOT_ACTIVE
+        else -> AdultAuthorizationFailureReason.UNKNOWN
+    }
+}.getOrDefault(AdultAuthorizationFailureReason.UNKNOWN)
 
 class RemoteAdultAuthRepository(
     private val api: HabitsApi,

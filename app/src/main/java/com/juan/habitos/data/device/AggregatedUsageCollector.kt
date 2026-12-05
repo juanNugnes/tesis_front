@@ -1,8 +1,6 @@
 package com.juan.habitos.data.device
 
 import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
-import android.content.pm.PackageManager
 import com.juan.habitos.data.remote.AppUsageCreateDto
 import com.juan.habitos.data.remote.NightWindowDto
 import com.juan.habitos.data.remote.UsageMetricStatusesDto
@@ -33,10 +31,12 @@ data class AndroidAggregateEvidence(
     val nightForegroundMillis: Long?,
     val baseFailureStatus: UsageMetricStatus? = null,
     val nightFailureStatus: UsageMetricStatus? = null,
+    val applicationStatus: UsageMetricStatus? = null,
+    val sessionAnalysis: DeviceSessionAnalysis? = null,
 )
 
 object AggregatedUsageSnapshotMapper {
-    const val CALCULATION_VERSION = "android-collector-1.1"
+    const val CALCULATION_VERSION = "android-collector-1.2"
 
     fun map(
         evidence: AndroidAggregateEvidence,
@@ -50,7 +50,7 @@ object AggregatedUsageSnapshotMapper {
         val start = date.atStartOfDay(zoneId)
         val end = captured.coerceAtMost(date.plusDays(1).atStartOfDay(zoneId))
         val baseFailure = evidence.baseFailureStatus
-        val appStatus = baseFailure ?: if (evidence.applications == null) UsageMetricStatus.CAPTURE_ERROR else UsageMetricStatus.MEASURED
+        val appStatus = baseFailure ?: evidence.applicationStatus ?: if (evidence.applications == null) UsageMetricStatus.CAPTURE_ERROR else UsageMetricStatus.MEASURED
         val usableApplications = evidence.applications.takeIf { appStatus == UsageMetricStatus.MEASURED || appStatus == UsageMetricStatus.INCOMPLETE }
         val applications = usableApplications?.map { app ->
             AppUsageCreateDto(
@@ -63,20 +63,34 @@ object AggregatedUsageSnapshotMapper {
         val totalMinutes = usableApplications?.sumOf(AndroidAppAggregate::foregroundMillis)?.let(::minutes)
 
         val usableEvents = evidence.events.takeIf { baseFailure == null }
-        val analysis = usableEvents?.let(UsageDiagnosticsCalculator::analyzeSessions)
+        val analysis = evidence.sessionAnalysis ?: usableEvents?.let(UsageDiagnosticsCalculator::analyzeSessions)
+        val hasDeviceEventEvidence = usableEvents?.any {
+            it.eventType == UsageEvents.Event.SCREEN_INTERACTIVE ||
+                it.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE ||
+                it.eventType == UsageEvents.Event.KEYGUARD_HIDDEN ||
+                it.eventType == UsageEvents.Event.KEYGUARD_SHOWN ||
+                it.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
+                it.eventType == UsageEvents.Event.DEVICE_STARTUP
+        } == true
         val eventStatus = when {
             baseFailure != null -> baseFailure
             usableEvents == null -> UsageMetricStatus.CAPTURE_ERROR
+            !hasDeviceEventEvidence && analysis?.completed?.isEmpty() == true && analysis.incomplete.isEmpty() -> UsageMetricStatus.UNAVAILABLE
             analysis?.incomplete?.isNotEmpty() == true -> UsageMetricStatus.INCOMPLETE
             else -> UsageMetricStatus.MEASURED
         }
         val sessions = analysis?.completed
-        val sessionCount = sessions?.size
-        val computedMaxSessionMinutes = sessions?.maxOfOrNull { it.durationMillis }?.let(::minutes) ?: sessions?.let { 0 }
+        val sessionCount = sessions?.size?.takeIf {
+            (eventStatus == UsageMetricStatus.MEASURED || eventStatus == UsageMetricStatus.INCOMPLETE) &&
+                (it > 0 || analysis?.incomplete?.isEmpty() == true)
+        }
+        val computedMaxSessionMinutes = sessions?.maxOfOrNull { it.durationMillis }?.let(::minutes)
         val maxSessionConsistent = computedMaxSessionMinutes == null || totalMinutes == null || computedMaxSessionMinutes <= totalMinutes
         val maxSessionMinutes = computedMaxSessionMinutes.takeIf { maxSessionConsistent }
         val maxSessionStatus = if (maxSessionConsistent) eventStatus else UsageMetricStatus.INCOMPLETE
-        val unlockCount = usableEvents?.count { it.eventType == UsageEvents.Event.KEYGUARD_HIDDEN }
+        val unlockCount = usableEvents
+            ?.takeIf { eventStatus == UsageMetricStatus.MEASURED || eventStatus == UsageMetricStatus.INCOMPLETE }
+            ?.count { it.eventType == UsageEvents.Event.KEYGUARD_HIDDEN }
 
         val nightWindow = parseNightWindow(profile)
         val nightIntervals = nightWindow?.let {
@@ -119,6 +133,7 @@ object AggregatedUsageSnapshotMapper {
             calculationVersion = CALCULATION_VERSION,
             coverageStatus = if (
                 analysis?.incomplete?.isNotEmpty() == true ||
+                appStatus == UsageMetricStatus.INCOMPLETE ||
                 lastNightActivity.status == UsageMetricStatus.INCOMPLETE
             ) "PARTIAL" else "UNKNOWN",
             totalUsageMinutes = totalMinutes,
@@ -201,18 +216,3 @@ class AndroidAggregatedUsageCollector(
         return AggregatedUsageSnapshotMapper.nightIntervals(date, start, end, zone, sleepStart, sleepEnd)
     }
 }
-
-internal fun UsageStatsManager.readApplicationAggregates(
-    packageManager: PackageManager,
-    fromMillis: Long,
-    toMillis: Long,
-): List<AndroidAppAggregate>? = queryUsageStats(UsageStatsManager.INTERVAL_DAILY, fromMillis, toMillis)?.orEmpty()
-    ?.filter { it.totalTimeInForeground > 0L && !it.packageName.isNullOrBlank() }
-    ?.groupBy { it.packageName }
-    ?.map { (packageName, values) ->
-        val label = runCatching {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
-        }.getOrNull()
-        AndroidAppAggregate(packageName, label, values.sumOf { it.totalTimeInForeground })
-    }
-    ?.sortedByDescending(AndroidAppAggregate::foregroundMillis)

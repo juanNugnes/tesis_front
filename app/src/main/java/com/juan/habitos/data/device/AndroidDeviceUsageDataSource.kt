@@ -4,6 +4,7 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Process
 import android.util.Log
@@ -30,24 +31,30 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
+    /** Null means the foreground application cannot be established reliably. */
+    fun detectGameActive(run: UsageCollectorRun): Boolean? {
+        if (!run.successful) return null
+        val packageName = run.lastForegroundPackage() ?: return null
+        return runCatching {
+            val info = context.packageManager.getApplicationInfo(packageName, 0)
+            info.category == ApplicationInfo.CATEGORY_GAME
+        }.getOrNull()
+    }
+
     fun query(fromMillis: Long, toMillis: Long): UsageDiagnosticSnapshot {
         if (!hasUsageAccess() || toMillis <= fromMillis) return emptySnapshot(fromMillis, toMillis)
-        val apps = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, fromMillis, toMillis)
-            .orEmpty()
-            .filter { it.totalTimeInForeground > 0 }
-            .groupBy { it.packageName }
-            .map { (packageName, stats) -> AppUsageDiagnostic(packageName, stats.sumOf { it.totalTimeInForeground }, stats.maxOf { it.lastTimeUsed }) }
-            .sortedByDescending { it.foregroundMillis }
-        val events = buildList {
-            val stream = manager.queryEvents(fromMillis, toMillis)
-            val event = UsageEvents.Event()
-            while (stream.hasNextEvent()) {
-                stream.getNextEvent(event)
-                add(RawUsageEvent(event.timeStamp, event.packageName?.takeIf { it.isNotBlank() }, event.eventType, eventName(event.eventType), event.className?.takeIf { it.isNotBlank() }))
-            }
-        }.sortedBy { it.timestamp }
-        val sessionAnalysis = UsageDiagnosticsCalculator.analyzeSessions(events)
-        return UsageDiagnosticSnapshot(fromMillis, toMillis, apps, events, sessionAnalysis.completed, sessionAnalysis.incomplete, UsageDiagnosticsCalculator.unlockTimestamps(events), UsageDiagnosticsCalculator.reconstructAppUsage(events, toMillis), UsageDiagnosticsCalculator.summary(apps, events, toMillis))
+        val contextualEvents = readRawEvents(lookbackStart(fromMillis), toMillis).orEmpty()
+        val events = contextualEvents.filter { it.timestamp >= fromMillis }
+        val reconstruction = UsageDiagnosticsCalculator.reconstructAppUsage(contextualEvents, fromMillis, toMillis)
+        val apps = reconstruction.applications.map { usage ->
+            AppUsageDiagnostic(
+                packageName = usage.packageName,
+                foregroundMillis = usage.totalMillis,
+                lastTimeUsed = usage.intervals.maxOf(AppForegroundInterval::endMillis),
+            )
+        }
+        val sessionAnalysis = UsageDiagnosticsCalculator.analyzeSessions(contextualEvents, fromMillis, toMillis)
+        return UsageDiagnosticSnapshot(fromMillis, toMillis, apps, events, sessionAnalysis.completed, sessionAnalysis.incomplete, UsageDiagnosticsCalculator.unlockTimestamps(events), reconstruction.applications, UsageDiagnosticsCalculator.summary(apps, events, toMillis))
     }
 
     fun queryAggregates(
@@ -62,26 +69,28 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
         }
         if (!permission) return AndroidAggregateEvidence(null, null, null, UsageMetricStatus.PERMISSION_DENIED)
         return try {
-            val applications = manager.readApplicationAggregates(context.packageManager, start.toEpochMilli(), end.toEpochMilli())
-            val eventStream = manager.queryEvents(start.toEpochMilli(), end.toEpochMilli())
-            val events = eventStream?.let { stream ->
-                buildList {
-                    val event = UsageEvents.Event()
-                    while (stream.hasNextEvent()) {
-                        stream.getNextEvent(event)
-                        add(RawUsageEvent(event.timeStamp, event.packageName?.takeIf(String::isNotBlank), event.eventType, eventName(event.eventType), event.className?.takeIf(String::isNotBlank)))
-                    }
-                }.sortedBy(RawUsageEvent::timestamp)
+            val intervalStart = start.toEpochMilli()
+            val intervalEnd = end.toEpochMilli()
+            val contextualEvents = readRawEvents(lookbackStart(intervalStart), intervalEnd)
+                ?: return AndroidAggregateEvidence(null, null, null, UsageMetricStatus.CAPTURE_ERROR)
+            val events = contextualEvents.filter { it.timestamp >= intervalStart }
+            val reconstruction = UsageDiagnosticsCalculator.reconstructAppUsage(contextualEvents, intervalStart, intervalEnd)
+            val applications = reconstruction.applications.map { usage ->
+                AndroidAppAggregate(usage.packageName, applicationLabel(usage.packageName), usage.totalMillis)
             }
-            var nightFailure: UsageMetricStatus? = null
-            val nightMillis = if (nightIntervals.isEmpty()) null else nightIntervals.sumOf { (nightStart, nightEnd) ->
-                val values = manager.readApplicationAggregates(context.packageManager, nightStart.toEpochMilli(), nightEnd.toEpochMilli())
-                if (values == null) {
-                    nightFailure = UsageMetricStatus.CAPTURE_ERROR
-                    0L
-                } else values.sumOf(AndroidAppAggregate::foregroundMillis)
-            }.takeIf { nightFailure == null }
-            AndroidAggregateEvidence(applications, events, nightMillis, nightFailureStatus = nightFailure)
+            val sessionAnalysis = UsageDiagnosticsCalculator.analyzeSessions(contextualEvents, intervalStart, intervalEnd)
+            val nightMillis = if (nightIntervals.isEmpty()) null else UsageDiagnosticsCalculator.foregroundMillisWithin(
+                reconstruction.applications,
+                nightIntervals.map { (nightStart, nightEnd) -> nightStart.toEpochMilli() to nightEnd.toEpochMilli() },
+            )
+            AndroidAggregateEvidence(
+                applications = applications.takeUnless { reconstruction.status == UsageMetricStatus.UNAVAILABLE },
+                events = events,
+                nightForegroundMillis = nightMillis.takeUnless { reconstruction.status == UsageMetricStatus.UNAVAILABLE || nightIntervals.isEmpty() },
+                applicationStatus = reconstruction.status,
+                sessionAnalysis = sessionAnalysis,
+                nightFailureStatus = reconstruction.status.takeIf { it != UsageMetricStatus.MEASURED },
+            )
         } catch (exception: Exception) {
             Log.e(TAG, "Unable to capture Android usage aggregates", exception)
             AndroidAggregateEvidence(null, null, null, UsageMetricStatus.CAPTURE_ERROR)
@@ -92,6 +101,9 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
         val collectorRunId = UUID.randomUUID().toString()
         val androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         val deviceModel = Build.MODEL
+        val androidApiLevel = Build.VERSION.SDK_INT
+        val manufacturer = Build.MANUFACTURER
+        val collectedAt = System.currentTimeMillis()
         val usagePermissionAvailable = try {
             hasUsageAccess()
         } catch (exception: Exception) {
@@ -100,9 +112,11 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
                 collectorRunId = collectorRunId,
                 requestedStartEpochMillis = requestedStartEpochMillis,
                 requestedEndEpochMillis = requestedEndEpochMillis,
-                collectedAtEpochMillis = System.currentTimeMillis(),
+                collectedAtEpochMillis = collectedAt,
                 androidVersion = androidVersion,
                 deviceModel = deviceModel,
+                androidApiLevel = androidApiLevel,
+                manufacturer = manufacturer,
                 throwable = exception,
                 usagePermissionAvailable = false,
             )
@@ -112,9 +126,11 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
                 collectorRunId = collectorRunId,
                 requestedStartEpochMillis = requestedStartEpochMillis,
                 requestedEndEpochMillis = requestedEndEpochMillis,
-                collectedAtEpochMillis = System.currentTimeMillis(),
+                collectedAtEpochMillis = collectedAt,
                 androidVersion = androidVersion,
                 deviceModel = deviceModel,
+                androidApiLevel = androidApiLevel,
+                manufacturer = manufacturer,
             )
         }
         return try {
@@ -123,21 +139,25 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
                     collectorRunId = collectorRunId,
                     requestedStartEpochMillis = requestedStartEpochMillis,
                     requestedEndEpochMillis = requestedEndEpochMillis,
-                    collectedAtEpochMillis = System.currentTimeMillis(),
+                    collectedAtEpochMillis = collectedAt,
                     androidVersion = androidVersion,
                     deviceModel = deviceModel,
+                    androidApiLevel = androidApiLevel,
+                    manufacturer = manufacturer,
                 )
             val events = buildList {
                 val event = UsageEvents.Event()
                 while (stream.hasNextEvent()) {
-                    stream.getNextEvent(event)
+                    check(stream.getNextEvent(event)) {
+                        "UsageEvents.hasNextEvent was true but getNextEvent returned false"
+                    }
                     add(
                         CollectedUsageEvent(
                             timestampEpochMillis = event.timeStamp,
                             eventTypeCode = event.eventType,
-                            eventTypeName = eventName(event.eventType),
-                            packageName = event.packageName?.takeIf { it.isNotBlank() },
-                            className = event.className?.takeIf { it.isNotBlank() },
+                            eventTypeName = eventName(event.eventType, androidApiLevel),
+                            packageName = event.packageName,
+                            className = event.className,
                         )
                     )
                 }
@@ -146,21 +166,38 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
                 collectorRunId = collectorRunId,
                 requestedStartEpochMillis = requestedStartEpochMillis,
                 requestedEndEpochMillis = requestedEndEpochMillis,
-                collectedAtEpochMillis = System.currentTimeMillis(),
+                collectedAtEpochMillis = collectedAt,
                 androidVersion = androidVersion,
                 deviceModel = deviceModel,
                 eventsInQueryOrder = events,
+                androidApiLevel = androidApiLevel,
+                manufacturer = manufacturer,
             )
-        } catch (exception: Exception) {
+        } catch (exception: SecurityException) {
+            Log.e(TAG, "queryEvents denied for collectorRunId=$collectorRunId", exception)
+            UsageCollectorRunFactory.exception(
+                collectorRunId = collectorRunId,
+                requestedStartEpochMillis = requestedStartEpochMillis,
+                requestedEndEpochMillis = requestedEndEpochMillis,
+                collectedAtEpochMillis = collectedAt,
+                androidVersion = androidVersion,
+                deviceModel = deviceModel,
+                throwable = exception,
+                androidApiLevel = androidApiLevel,
+                manufacturer = manufacturer,
+            )
+        } catch (exception: RuntimeException) {
             Log.e(TAG, "queryEvents failed for collectorRunId=$collectorRunId", exception)
             UsageCollectorRunFactory.exception(
                 collectorRunId = collectorRunId,
                 requestedStartEpochMillis = requestedStartEpochMillis,
                 requestedEndEpochMillis = requestedEndEpochMillis,
-                collectedAtEpochMillis = System.currentTimeMillis(),
+                collectedAtEpochMillis = collectedAt,
                 androidVersion = androidVersion,
                 deviceModel = deviceModel,
                 throwable = exception,
+                androidApiLevel = androidApiLevel,
+                manufacturer = manufacturer,
             )
         }
     }
@@ -180,10 +217,50 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
 
     private fun emptySnapshot(from: Long, to: Long): UsageDiagnosticSnapshot = UsageDiagnosticSnapshot(from, to, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), UsageDiagnosticsCalculator.summary(emptyList(), emptyList(), to))
 
+    private fun readRawEvents(fromMillis: Long, toMillis: Long): List<RawUsageEvent>? {
+        val stream = manager.queryEvents(fromMillis, toMillis) ?: return null
+        return buildList {
+            val event = UsageEvents.Event()
+            while (stream.hasNextEvent()) {
+                check(stream.getNextEvent(event))
+                add(RawUsageEvent(event.timeStamp, event.packageName?.takeIf(String::isNotBlank), event.eventType, eventName(event.eventType, Build.VERSION.SDK_INT), event.className?.takeIf(String::isNotBlank)))
+            }
+        }.sortedBy(RawUsageEvent::timestamp)
+    }
+
+    private fun applicationLabel(packageName: String): String? = runCatching {
+        context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
+    }.getOrNull()
+
+    private fun lookbackStart(intervalStart: Long): Long = (intervalStart - EVENT_LOOKBACK_MILLIS).coerceAtLeast(0L)
+
     companion object {
         private const val TAG = "UsageCollector"
+        private const val EVENT_LOOKBACK_MILLIS = 24 * 60 * 60 * 1_000L
 
-        fun eventName(type: Int): String = when (type) {
+        fun eventName(type: Int, apiLevel: Int = 29): String = UsageEventTypeNameMapper.nameFor(type, apiLevel)
+    }
+}
+
+object UsageEventTypeNameMapper {
+    fun nameFor(type: Int, apiLevel: Int): String {
+        if (apiLevel < 29) {
+            return when (type) {
+                0 -> "NONE"
+                1 -> "MOVE_TO_FOREGROUND"
+                2 -> "MOVE_TO_BACKGROUND"
+                5 -> "CONFIGURATION_CHANGE"
+                7 -> "USER_INTERACTION"
+                8 -> "SHORTCUT_INVOCATION"
+                11 -> "STANDBY_BUCKET_CHANGED"
+                15 -> "SCREEN_INTERACTIVE"
+                16 -> "SCREEN_NON_INTERACTIVE"
+                17 -> "KEYGUARD_SHOWN"
+                18 -> "KEYGUARD_HIDDEN"
+                else -> "EVENT_TYPE_$type"
+            }
+        }
+        return when (type) {
             0 -> "NONE"
             1 -> "ACTIVITY_RESUMED"
             2 -> "ACTIVITY_PAUSED"
@@ -200,7 +277,7 @@ class AndroidDeviceUsageDataSource(private val context: Context) : DeviceUsageDa
             23 -> "ACTIVITY_STOPPED"
             26 -> "DEVICE_SHUTDOWN"
             27 -> "DEVICE_STARTUP"
-            else -> "UNKNOWN_$type"
+            else -> "EVENT_TYPE_$type"
         }
     }
 }

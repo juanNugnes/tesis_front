@@ -52,6 +52,16 @@ interface ActivitySuggestionRepository {
     suspend fun registerSelection(selection: ActivitySelection)
     suspend fun selectionCount(startEpochMillis: Long, endEpochMillis: Long): Int
 }
+interface AutomaticOfferRepository {
+    val pendingOffer: Flow<PendingAutomaticOffer?>
+    fun refreshPendingOffer()
+    suspend fun confirmDelivered(channel: String)
+    suspend fun registerSelection(selection: ActivitySelection)
+}
+interface AutomaticOfferSettingsRepository {
+    suspend fun load(profileId: String): AutomaticOfferSettings
+    suspend fun save(profileId: String, settings: AutomaticOfferSettings): AutomaticOfferSettings
+}
 interface AlertRepository { suspend fun alerts(): List<Alert> }
 interface PinStore { suspend fun save(pin: String); suspend fun verify(pin: String): Boolean }
 interface DeviceUsageDataSource { suspend fun getDailyUsage(): DailyUsage; suspend fun getApplicationUsage(): List<AppUsage> }
@@ -84,6 +94,11 @@ interface AdultDeviceRepository {
     suspend fun devices(profileId: String): List<AdultManagedDevice>
     suspend fun deactivate(profileId: String, deviceId: String): AdultManagedDevice
 }
+interface AdultWeeklyDeclarationRepository {
+    suspend fun load(profileId: String): WeeklyDeclarationData
+    suspend fun create(profileId: String, draft: WeeklyDeclarationDraft): AdultWeeklyDeclaration
+    suspend fun revoke(profileId: String, declarationId: String): AdultWeeklyDeclaration
+}
 class AdultDeviceNotFoundException : Exception("Managed device not found")
 enum class DeviceLinkFailureReason { INVALID_OR_EXPIRED_CODE, INSTALLATION_CONFLICT, BOOTSTRAP_EXPIRED, SERVER_ERROR }
 class DeviceLinkException(val reason: DeviceLinkFailureReason, message: String) : Exception(message)
@@ -92,7 +107,10 @@ class DeviceAuthenticationRequiredException(
     val reason: DeviceAuthenticationFailureReason = DeviceAuthenticationFailureReason.MISSING_CREDENTIAL,
 ) : Exception("Device authentication required: $reason")
 class AdultAuthenticationRequiredException : Exception("Adult authentication required")
-class AdultAuthorizationException : Exception("Adult operation forbidden")
+enum class AdultAuthorizationFailureReason { UNKNOWN, PROFILE_ACCESS_DENIED, VERIFIED_PROFILE_REQUIRED, MONITORING_NOT_ACTIVE }
+class AdultAuthorizationException(
+    val reason: AdultAuthorizationFailureReason = AdultAuthorizationFailureReason.UNKNOWN,
+) : Exception("Adult operation forbidden")
 enum class AdultLinkFailureReason { INVALID_OR_EXPIRED_CODE, REVOKED_LINK }
 class AdultLinkException(val reason: AdultLinkFailureReason, message: String) : Exception(message)
 interface AuthRepository {

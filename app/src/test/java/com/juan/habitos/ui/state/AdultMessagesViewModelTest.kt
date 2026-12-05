@@ -11,6 +11,43 @@ import org.junit.Assert.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdultMessagesViewModelTest {
+    @Test fun `session changes refresh messages clear old data and retain real authorization failures`() = runTest(dispatcher) {
+        val credentials = TestAdultCredentialStore(null)
+        val authorization = AdultRequestAuthorization(credentials)
+        var forbidden = false
+        var calls = 0
+        val vm = AdultMessagesViewModel(Profiles(), AdultMessagesRepository {
+            calls++
+            authorization.execute {
+                if (forbidden) throw AdultAuthorizationException()
+                messageFixture()
+            }
+        }, adultCredentials = credentials)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.authenticationRequired)
+
+        credentials.saveAdultAccessToken("first-local-test-session")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.authenticationRequired)
+        assertNotNull(vm.state.value.history)
+        assertEquals(2, calls)
+        credentials.saveAdultAccessToken("first-local-test-session")
+        advanceUntilIdle()
+        assertEquals(2, calls)
+
+        credentials.clearAdultAuthentication()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.authenticationRequired)
+        assertNull(vm.state.value.history)
+        forbidden = true
+        credentials.saveAdultAccessToken("other-local-test-session")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.authenticationRequired)
+        assertTrue(vm.state.value.error!!.contains("autorización"))
+        assertNull(vm.state.value.history)
+        assertEquals(4, calls)
+    }
+
     private val dispatcher = StandardTestDispatcher()
     @Before fun setup() { Dispatchers.setMain(dispatcher) }
     @After fun teardown() { Dispatchers.resetMain() }
@@ -89,6 +126,30 @@ class AdultMessagesViewModelTest {
             assertNotNull(vm.state.value.error)
             assertNull(vm.state.value.history)
         }
+    }
+
+    @Test fun `dashboard presentation predicate suppresses remote history without changing authentication`() = runTest(dispatcher) {
+        val profiles = Profiles().apply {
+            profile.value = Profile("Santiago", "fox", 8, id = "demo-profile")
+        }
+        var calls = 0
+        val vm = AdultMessagesViewModel(
+            profiles,
+            AdultMessagesRepository { calls++; messageFixture() },
+            suppressRemoteForProfile = { it.name == "Santiago" && it.age == 8 },
+        )
+
+        advanceUntilIdle()
+        assertEquals(0, calls)
+        assertEquals("demo-profile", vm.state.value.profileId)
+        assertNull(vm.state.value.history)
+        assertNull(vm.state.value.error)
+        assertFalse(vm.state.value.authenticationRequired)
+
+        profiles.profile.value = Profile("Perfil real", "fox", 8, id = "real-profile")
+        advanceUntilIdle()
+        assertEquals(1, calls)
+        assertNotNull(vm.state.value.history)
     }
 
     @Test fun `service retry policy respects backend detail`() {

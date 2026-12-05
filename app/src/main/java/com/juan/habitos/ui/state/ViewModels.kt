@@ -4,10 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.juan.habitos.domain.model.*
 import com.juan.habitos.domain.repository.*
+import com.juan.habitos.data.mock.AdultDashboardDemoFixture
+import com.juan.habitos.data.mock.dashboardDemoFixture
 import com.juan.habitos.ui.components.resolveApplicationDisplayName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -200,6 +203,71 @@ class PinViewModel(private val pinStore: PinStore) : ViewModel() {
     fun clear() { _state.value = PinUiState() }
 }
 
+data class ChangePinUiState(
+    val currentPin: String = "",
+    val newPin: String = "",
+    val confirmation: String = "",
+    val submitting: Boolean = false,
+    val saved: Boolean = false,
+    val errorMessage: String? = null,
+) {
+    val canSubmit: Boolean
+        get() = currentPin.length == 4 && newPin.length == 4 && confirmation.length == 4 && !submitting
+}
+
+class ChangePinViewModel(private val pinStore: PinStore) : ViewModel() {
+    private val _state = MutableStateFlow(ChangePinUiState())
+    val state = _state.asStateFlow()
+
+    fun currentPin(value: String) = updatePin { copy(currentPin = value) }
+    fun newPin(value: String) = updatePin { copy(newPin = value) }
+    fun confirmation(value: String) = updatePin { copy(confirmation = value) }
+
+    fun save() {
+        val current = _state.value
+        if (current.submitting) return
+        val error = when {
+            current.currentPin.length != 4 || current.newPin.length != 4 || current.confirmation.length != 4 ->
+                "Ingresá los tres PIN de cuatro dígitos."
+            current.newPin != current.confirmation -> "El PIN nuevo y su confirmación no coinciden."
+            current.newPin == current.currentPin -> "El PIN nuevo debe ser diferente del actual."
+            else -> null
+        }
+        if (error != null) {
+            _state.value = current.copy(saved = false, errorMessage = error)
+            return
+        }
+        _state.value = current.copy(submitting = true, saved = false, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                if (!pinStore.verify(current.currentPin)) {
+                    _state.value = current.copy(currentPin = "", errorMessage = "El PIN actual no es correcto.")
+                    return@launch
+                }
+                pinStore.save(current.newPin)
+                _state.value = ChangePinUiState(saved = true)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _state.value = current.copy(submitting = false, saved = false, errorMessage = "No pudimos cambiar el PIN. Intentá nuevamente.")
+            }
+        }
+    }
+
+    private fun updatePin(transform: ChangePinUiState.() -> ChangePinUiState) {
+        _state.update { state ->
+            val transformed = state.transform()
+            transformed.copy(
+                currentPin = transformed.currentPin.filter(Char::isDigit).take(4),
+                newPin = transformed.newPin.filter(Char::isDigit).take(4),
+                confirmation = transformed.confirmation.filter(Char::isDigit).take(4),
+                saved = false,
+                errorMessage = null,
+            )
+        }
+    }
+}
+
 class DeviceModeViewModel(private val repository: DeviceSessionRepository) : ViewModel() {
     fun select(mode: DeviceMode, onSelected: () -> Unit) = viewModelScope.launch { repository.setMode(mode); onSelected() }
 }
@@ -234,30 +302,91 @@ class AdultAuthViewModel(private val authRepository: AuthRepository, private val
     companion object { fun isValidEmail(value: String) = value.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) }
 }
 
-data class LinkDeviceUiState(val code: String = "", val profiles: List<Profile> = emptyList(), val foundProfile: Profile? = null, val errorMessage: String? = null, val loading: Boolean = false, val loaded: Boolean = false, val authenticationRequired: Boolean = false)
-class LinkDeviceViewModel(private val repository: LinkRepository) : ViewModel() {
-    private val _state = MutableStateFlow(LinkDeviceUiState()); val state = _state.asStateFlow()
-    init { refreshProfiles() }
-    fun code(value: String) { _state.update { it.copy(code = value.filter(Char::isDigit).take(6), errorMessage = null, foundProfile = null) } }
-    fun refreshProfiles() = viewModelScope.launch {
-        _state.update { it.copy(loading = true, errorMessage = null, authenticationRequired = false) }
-        try { _state.update { it.copy(profiles = repository.profiles(), loading = false, loaded = true) } }
-        catch (exception: CancellationException) { throw exception }
-        catch (exception: AdultAuthenticationRequiredException) { _state.update { it.copy(loading = false, loaded = true, authenticationRequired = true, errorMessage = "La sesión adulta venció. Iniciá sesión nuevamente.") } }
-        catch (exception: AdultAuthorizationException) { _state.update { it.copy(loading = false, loaded = true, errorMessage = "No tenés permiso para consultar estos perfiles.") } }
-        catch (_: Exception) { _state.update { it.copy(loading = false, loaded = true, errorMessage = "No pudimos cargar los perfiles vinculados.") } }
+data class LinkDeviceUiState(
+    val code: String = "",
+    val profiles: List<Profile> = emptyList(),
+    val foundProfile: Profile? = null,
+    val errorMessage: String? = null,
+    val profilesErrorMessage: String? = null,
+    val loading: Boolean = false,
+    val linking: Boolean = false,
+    val loaded: Boolean = false,
+    val authenticationRequired: Boolean = false,
+) {
+    val showEmptyProfiles: Boolean get() = loaded && !loading && !authenticationRequired &&
+        profilesErrorMessage == null && profiles.isEmpty()
+}
+
+class LinkDeviceViewModel(
+    private val repository: LinkRepository,
+    adultCredentials: AdultCredentialStore? = null,
+) : ViewModel() {
+    private val _state = MutableStateFlow(LinkDeviceUiState())
+    val state = _state.asStateFlow()
+    private val refreshes = MutableStateFlow(0)
+
+    init {
+        viewModelScope.launch {
+            var previousCredential: String? = null
+            combine(refreshes, adultCredentials?.adultAccessToken?.distinctUntilChanged() ?: flowOf(null)) { _, credential -> credential }
+                .collectLatest { credential ->
+                    val sessionChanged = credential != previousCredential
+                    previousCredential = credential
+                    _state.update { current ->
+                        if (sessionChanged) LinkDeviceUiState(loading = true)
+                        else current.copy(loading = true, profilesErrorMessage = null, authenticationRequired = false)
+                    }
+                    try {
+                        // Never suspend inside StateFlow.update: its transform can be retried.
+                        val profiles = repository.profiles()
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        _state.update { it.copy(profiles = profiles, loading = false, loaded = true,
+                            profilesErrorMessage = null, authenticationRequired = false) }
+                    } catch (exception: CancellationException) { throw exception }
+                    catch (exception: Exception) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        _state.update { it.copy(loading = false,
+                            authenticationRequired = exception is AdultAuthenticationRequiredException,
+                            profilesErrorMessage = when (exception) {
+                                is AdultAuthenticationRequiredException -> "La sesión adulta venció. Iniciá sesión nuevamente."
+                                is AdultAuthorizationException -> "No tenés permiso para consultar estos perfiles."
+                                else -> "No pudimos cargar los perfiles vinculados. Revisá la conexión e intentá nuevamente."
+                            }) }
+                    }
+                }
+        }
     }
-    fun find() = viewModelScope.launch {
-        if (!state.value.code.matches(Regex("\\d{6}"))) return@launch
-        _state.update { it.copy(loading = true, errorMessage = null) }
-        try {
-            val profile = repository.findProfile(state.value.code)
-            _state.update { it.copy(foundProfile = profile, errorMessage = if (profile == null) "El código no es válido o venció. Generá uno nuevo e intentá nuevamente." else null, loading = false) }
-        } catch (exception: CancellationException) { throw exception }
-        catch (exception: AdultAuthenticationRequiredException) { _state.update { it.copy(loading = false, authenticationRequired = true, errorMessage = "La sesión adulta venció. Iniciá sesión nuevamente.") } }
-        catch (exception: AdultLinkException) { _state.update { it.copy(loading = false, errorMessage = if (exception.reason == AdultLinkFailureReason.REVOKED_LINK) "No pudimos volver a vincular este perfil automáticamente." else "El código no es válido o venció. Generá uno nuevo e intentá nuevamente.") } }
-        catch (exception: AdultAuthorizationException) { _state.update { it.copy(loading = false, errorMessage = "No tenés permiso para vincular este perfil.") } }
-        catch (_: Exception) { _state.update { it.copy(loading = false, errorMessage = "No pudimos vincular el perfil. Intentá nuevamente.") } }
+
+    fun code(value: String) { _state.update { it.copy(code = value.filter(Char::isDigit).take(6), errorMessage = null, foundProfile = null) } }
+    fun refreshProfiles() {
+        if (!state.value.loading && !state.value.linking) refreshes.update { it + 1 }
+    }
+
+    fun find() {
+        val current = state.value
+        if (!current.code.matches(Regex("\\d{6}")) || current.loading || current.linking) return
+        _state.update { it.copy(linking = true, errorMessage = null) }
+        viewModelScope.launch {
+            var linked = false
+            try {
+                val profile = repository.findProfile(current.code)
+                linked = profile != null
+                _state.update { it.copy(foundProfile = profile,
+                    errorMessage = if (profile == null) "El código no es válido o venció. Generá uno nuevo e intentá nuevamente." else null) }
+            } catch (exception: CancellationException) { throw exception }
+            catch (exception: Exception) { _state.update { it.copy(
+                authenticationRequired = exception is AdultAuthenticationRequiredException,
+                errorMessage = when (exception) {
+                    is AdultAuthenticationRequiredException -> "La sesión adulta venció. Iniciá sesión nuevamente."
+                    is AdultLinkException -> if (exception.reason == AdultLinkFailureReason.REVOKED_LINK)
+                        "No pudimos volver a vincular este perfil automáticamente."
+                        else "El código no es válido o venció. Generá uno nuevo e intentá nuevamente."
+                    is AdultAuthorizationException -> "No tenés permiso para vincular este perfil."
+                    else -> "No pudimos vincular el perfil. Intentá nuevamente."
+                }) }
+            } finally { _state.update { it.copy(linking = false) } }
+            if (linked) refreshProfiles()
+        }
     }
     fun confirm(onLinked: () -> Unit) { state.value.foundProfile?.let { open(it, onLinked) } }
     fun open(profile: Profile, onLinked: () -> Unit) = viewModelScope.launch {
@@ -461,11 +590,14 @@ data class ChildHomeUiState(
     val periodUsage: List<DayPeriodUsageUiModel> = emptyList(),
     val apps: List<AppUsage>? = null,
     val applicationsStatus: UsageMetricStatus = UsageMetricStatus.UNAVAILABLE,
+    val dashboardDemoActive: Boolean = false,
     val activityState: ActivityState = ActivityState.Loading,
     val chosenActivities: Int? = null,
     val selectionRegistrationFailed: Boolean = false,
     val showCompletionCelebration: Boolean = false,
     val completionCelebrationId: Long = 0,
+    val automaticOffer: Boolean = false,
+    val automaticOfferChannel: String? = null,
 )
 internal const val COMPLETION_CELEBRATION_MILLIS = 2_600L
 class ChildViewModel(
@@ -476,6 +608,8 @@ class ChildViewModel(
     private val nowEpochMillis: () -> Long = System::currentTimeMillis,
     private val currentDate: () -> LocalDate = LocalDate::now,
     private val zoneId: () -> ZoneId = ZoneId::systemDefault,
+    private val dashboardDemo: Boolean = false,
+    private val automaticOfferRepository: AutomaticOfferRepository? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ChildHomeUiState()); val state = _state.asStateFlow()
     private var suggestedActivities: List<SuggestedActivityUiModel> = emptyList()
@@ -484,16 +618,64 @@ class ChildViewModel(
     private var selectionRegistrationInFlight = false
     private var selectionCountRequestId = 0
     private var completionCelebrationJob: Job? = null
+    private var latestRealUsageOverview: UsageOverview? = null
+    private var automaticOfferId: String? = null
     init {
-        viewModelScope.launch { profileRepo.profile.filterNotNull().collect { profile -> _state.update { it.copy(profile = profile) } } }
+        viewModelScope.launch {
+            profileRepo.profile.filterNotNull().collect { profile ->
+                _state.update { it.copy(profile = profile) }
+                applyUsagePresentation()
+            }
+        }
         viewModelScope.launch {
             runCatching { usageRepo.overview() }.onSuccess { overview ->
-                _state.update { it.copy(usage = overview.usage, apps = overview.applications, applicationsStatus = overview.applicationsStatus) }
+                latestRealUsageOverview = overview
+                applyUsagePresentation()
             }.onFailure {
-                _state.update { state -> state.copy(usage = DailyUsage(null, null, null, informationMessage = "No pudimos obtener las métricas del dispositivo."), apps = null) }
+                latestRealUsageOverview = UsageOverview(
+                    usage = DailyUsage(null, null, null, informationMessage = "No pudimos obtener las métricas del dispositivo."),
+                    applications = null,
+                    applicationsStatus = UsageMetricStatus.UNAVAILABLE,
+                    recordCount = 0,
+                )
+                applyUsagePresentation()
             }
         }
         loadActivitySuggestions()
+        automaticOfferRepository?.let { repository ->
+            viewModelScope.launch {
+                repository.pendingOffer.collect { offer ->
+                    if (offer == null) return@collect
+                    val presentable = offer.activities.filter { !it.title.isNullOrBlank() }.map {
+                        SuggestedActivityUiModel(it.id, activityEmoji(it.id), requireNotNull(it.title), it.description.orEmpty(), it.category.orEmpty())
+                    }
+                    if (presentable.isEmpty()) return@collect
+                    automaticOfferId = offer.activityOfferId
+                    currentOfferId = offer.activityOfferId
+                    suggestedActivities = presentable
+                    _state.update { state -> state.copy(
+                        activityState = ActivityState.Suggested(presentable.first()),
+                        automaticOffer = true,
+                        automaticOfferChannel = offer.channel,
+                    ) }
+                }
+            }
+        }
+    }
+
+    private fun applyUsagePresentation() {
+        val dashboardDemoActive = dashboardDemo && dashboardDemoFixture.matches(state.value.profile)
+        val overview = if (dashboardDemoActive) {
+            dashboardDemoFixture.overview(DashboardPeriod.TODAY)
+        } else latestRealUsageOverview
+        _state.update {
+            it.copy(
+                usage = overview?.usage ?: DailyUsage(null, null, null),
+                apps = overview?.applications,
+                applicationsStatus = overview?.applicationsStatus ?: UsageMetricStatus.UNAVAILABLE,
+                dashboardDemoActive = dashboardDemoActive,
+            )
+        }
     }
     fun loadActivitySuggestions() = viewModelScope.launch {
         _state.update { it.copy(activityState = ActivityState.Loading) }
@@ -521,7 +703,14 @@ class ChildViewModel(
             }
         }
     }
-    fun onPreferencesUpdated() { loadActivitySuggestions() }
+    fun onPreferencesUpdated() {
+        if (state.value.activityState !is ActivityState.Running) loadActivitySuggestions()
+    }
+    // Also recheck when returning from another screen/app: preferences can have
+    // been completed on the adult's device. Eligibility still comes from the API.
+    fun onChildResumed() {
+        if (state.value.activityState == ActivityState.PreferencesRequired) loadActivitySuggestions()
+    }
     fun showAnotherActivity() {
         val current = (state.value.activityState as? ActivityState.Suggested)?.activity ?: return
         if (suggestedActivities.isEmpty()) return
@@ -545,6 +734,12 @@ class ChildViewModel(
             )
         }
         sendPendingSelection()
+    }
+    fun confirmAutomaticOverlayPresented() {
+        if (!state.value.automaticOffer || state.value.automaticOfferChannel != "overlay") return
+        viewModelScope.launch {
+            runCatching { automaticOfferRepository?.confirmDelivered("overlay") }
+        }
     }
     fun finishActivity() {
         val activity = (state.value.activityState as? ActivityState.Running)?.activity ?: return
@@ -574,11 +769,15 @@ class ChildViewModel(
         selectionRegistrationInFlight = true
         viewModelScope.launch {
             try {
-                activitySuggestionRepository.registerSelection(selection)
+                if (state.value.automaticOffer && selection.offerId == automaticOfferId) {
+                    requireNotNull(automaticOfferRepository).registerSelection(selection)
+                } else activitySuggestionRepository.registerSelection(selection)
                 if (pendingSelection == selection) {
                     pendingSelection = null
                     _state.update { it.copy(selectionRegistrationFailed = false) }
                     refreshActivitySelectionCount()
+                    automaticOfferId = null
+                    _state.update { it.copy(automaticOffer = false, automaticOfferChannel = null) }
                 }
             } catch (exception: CancellationException) {
                 throw exception
@@ -661,6 +860,7 @@ data class AdultAppsTabUiState(
 data class NightUsageDayUiModel(val label: String, val minutes: Int)
 data class AdultNightTabUiState(
     val bedtime: String? = null,
+    val restEnd: String? = null,
     val usageAfterBedtimeMinutes: Int? = null,
     val lastActivity: String? = null,
     val activeNightsThisWeek: Int? = null,
@@ -668,20 +868,11 @@ data class AdultNightTabUiState(
     val informationMessage: String? = "Todavía no hay información nocturna.",
 )
 data class AnalysisFactorUiModel(val icon: String, val title: String, val description: String)
-data class BehaviorComparisonUiModel(val label: String, val value: String)
+data class BehaviorComparisonUiModel(val label: String, val value: String, val detail: String? = null)
 data class AdultAttentionTabUiState(
-    val factors: List<AnalysisFactorUiModel> = listOf(
-        AnalysisFactorUiModel("📈", "Tiempo de uso", "Se observó un aumento respecto de períodos anteriores."),
-        AnalysisFactorUiModel("📱", "Frecuencia", "Se registraron más sesiones respecto de su comportamiento habitual."),
-        AnalysisFactorUiModel("🌙", "Horario", "Se registró actividad posterior al horario habitual de acostarse."),
-        AnalysisFactorUiModel("🎮", "Categorías", "La distribución entre categorías se mantuvo similar a períodos anteriores."),
-    ),
-    val comparisons: List<BehaviorComparisonUiModel> = listOf(
-        BehaviorComparisonUiModel("Tiempo de uso", "+28 %"),
-        BehaviorComparisonUiModel("Sesiones", "+18 %"),
-        BehaviorComparisonUiModel("Uso nocturno", "Mayor"),
-        BehaviorComparisonUiModel("Entretenimiento", "Similar"),
-    ),
+    val factors: List<AnalysisFactorUiModel> = emptyList(),
+    val comparisons: List<BehaviorComparisonUiModel> = emptyList(),
+    val informationMessage: String? = "Todavía no hay información suficiente para identificar cambios en los hábitos de uso.",
 )
 data class AdultDashboardUiState(
     val profile: Profile = Profile("", "🦊", 9),
@@ -689,6 +880,9 @@ data class AdultDashboardUiState(
     val usage: DailyUsage = DailyUsage(null, null, null),
     val apps: List<AppUsage> = emptyList(),
     val alerts: List<Alert> = emptyList(),
+    val alertsDemo: Boolean = false,
+    val dashboardDemoRequested: Boolean = false,
+    val dashboardDemoActive: Boolean = false,
     val appsTab: AdultAppsTabUiState = AdultAppsTabUiState(),
     val nightTab: AdultNightTabUiState = AdultNightTabUiState(),
     val attentionTab: AdultAttentionTabUiState = AdultAttentionTabUiState(),
@@ -700,16 +894,73 @@ internal fun formatLastNightActivity(instant: Instant?, timezone: String?): Stri
     return DateTimeFormatter.ofPattern("HH:mm").format(instant.atZone(zone))
 }
 
-class AdultViewModel(profileRepo: ProfileRepository, private val usageRepo: UsageRepository, private val alertRepo: AlertRepository) : ViewModel() {
-    private val _state = MutableStateFlow(AdultDashboardUiState()); val state = _state.asStateFlow()
+internal fun dashboardDemoAttentionState(
+    fixture: AdultDashboardDemoFixture = dashboardDemoFixture,
+): AdultAttentionTabUiState {
+    val duration = fixture.durationComparison
+    val sessions = fixture.sessionsComparison
+    val rest = fixture.restComparison
+    return AdultAttentionTabUiState(
+        factors = listOf(
+            AnalysisFactorUiModel(
+                "📈", "Duración diaria",
+                "Pasó de ${duration.habitual} a ${duration.recent} min por día: ${duration.difference} min más por día (+${duration.percentage} %).",
+            ),
+            AnalysisFactorUiModel(
+                "📱", "Frecuencia",
+                "Pasó de ${sessions.habitual} a ${sessions.recent} sesiones por día: ${sessions.difference} más por día (+${sessions.percentage} %).",
+            ),
+            AnalysisFactorUiModel(
+                "🌙", "Descanso configurado",
+                "Pasó de ${rest.habitual} a ${rest.recent} min por noche: ${rest.difference} min más por noche (+${rest.percentage} %).",
+            ),
+        ),
+        comparisons = listOf(
+            BehaviorComparisonUiModel(
+                "Duración diaria",
+                "${duration.habitual} → ${duration.recent} min/día",
+                "+${duration.difference} min/día (+${duration.percentage} %)",
+            ),
+            BehaviorComparisonUiModel(
+                "Sesiones",
+                "${sessions.habitual} → ${sessions.recent} por día",
+                "+${sessions.difference} (+${sessions.percentage} %)",
+            ),
+            BehaviorComparisonUiModel(
+                "Uso nocturno",
+                "${rest.habitual} → ${rest.recent} min/noche",
+                "+${rest.difference} min (+${rest.percentage} %)",
+            ),
+        ),
+        informationMessage = null,
+    )
+}
+
+class AdultViewModel(
+    profileRepo: ProfileRepository,
+    private val usageRepo: UsageRepository,
+    private val alertRepo: AlertRepository,
+    alertsDemo: Boolean = false,
+    private val dashboardDemo: Boolean = false,
+) : ViewModel() {
+    private val _state = MutableStateFlow(
+        AdultDashboardUiState(alertsDemo = alertsDemo, dashboardDemoRequested = dashboardDemo),
+    ); val state = _state.asStateFlow()
     private var requestId = 0
     private var observedProfile = false
     init {
         viewModelScope.launch {
             profileRepo.profile.filterNotNull().collect { profile ->
-                val changed = !observedProfile || state.value.profile.id != profile.id
+                val dashboardDemoActive = dashboardDemo && dashboardDemoFixture.matches(profile)
+                val changed = !observedProfile || state.value.profile.id != profile.id ||
+                    state.value.dashboardDemoActive != dashboardDemoActive
                 observedProfile = true
-                _state.update { it.copy(profile = profile) }
+                _state.update {
+                    it.copy(
+                        profile = profile,
+                        dashboardDemoActive = dashboardDemoActive,
+                    )
+                }
                 if (changed) load()
             }
         }
@@ -719,7 +970,8 @@ class AdultViewModel(profileRepo: ProfileRepository, private val usageRepo: Usag
         val activeRequest = ++requestId
         val selectedPeriod = state.value.period
         try {
-            val overview = usageRepo.overview(selectedPeriod)
+            val dashboardDemoActive = state.value.dashboardDemoActive
+            val overview = if (dashboardDemoActive) dashboardDemoFixture.overview(selectedPeriod) else usageRepo.overview(selectedPeriod)
             val alerts = alertRepo.alerts()
             if (activeRequest != requestId) return@launch
             val apps = overview.applications.orEmpty()
@@ -746,18 +998,24 @@ class AdultViewModel(profileRepo: ProfileRepository, private val usageRepo: Usag
                     ),
                     nightTab = AdultNightTabUiState(
                         bedtime = overview.nightWindowStart,
+                        restEnd = overview.nightWindowEnd.takeIf { dashboardDemoActive },
                         usageAfterBedtimeMinutes = overview.usage.nightUsageMinutes,
-                        lastActivity = formatLastNightActivity(
-                            overview.lastNightActivityAt,
-                            overview.lastNightActivityTimezone,
-                        ).takeIf { overview.usage.metricStatuses.lastNightActivityAt == UsageMetricStatus.MEASURED },
-                        informationMessage = overview.usage.informationMessage
-                            ?: when {
-                                overview.usage.nightUsageMinutes == null -> metricUnavailableMessage(overview.usage.metricStatuses.nightUsageMinutes)
-                                overview.lastNightActivityAt == null -> metricUnavailableMessage(overview.usage.metricStatuses.lastNightActivityAt)
-                                else -> null
-                            },
+                        lastActivity = if (dashboardDemoActive) dashboardDemoFixture.lastActivityLocalTime else {
+                            formatLastNightActivity(
+                                overview.lastNightActivityAt,
+                                overview.lastNightActivityTimezone,
+                            ).takeIf { overview.usage.metricStatuses.lastNightActivityAt == UsageMetricStatus.MEASURED }
+                        },
+                        informationMessage = if (dashboardDemoActive) null else {
+                            overview.usage.informationMessage
+                                ?: when {
+                                    overview.usage.nightUsageMinutes == null -> metricUnavailableMessage(overview.usage.metricStatuses.nightUsageMinutes)
+                                    overview.lastNightActivityAt == null -> metricUnavailableMessage(overview.usage.metricStatuses.lastNightActivityAt)
+                                    else -> null
+                                }
+                        },
                     ),
+                    attentionTab = if (dashboardDemoActive) dashboardDemoAttentionState() else AdultAttentionTabUiState(),
                 )
             }
         } catch (exception: CancellationException) {
