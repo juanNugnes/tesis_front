@@ -181,10 +181,10 @@ class AggregatedUsageSnapshotMapperTest {
 
         assertEquals("2026-10-16T06:42:00-03:00", snapshot.lastNightActivityAt)
         assertEquals("MEASURED", snapshot.metricStatuses.lastNightActivityAt)
-        assertEquals("android-collector-1.2", snapshot.calculationVersion)
+        assertEquals("android-collector-1.2.2", snapshot.calculationVersion)
     }
 
-    @Test fun `open nighttime application is incomplete and never receives a synthetic timestamp`() {
+    @Test fun `open nighttime application retains observed time while duration remains incomplete`() {
         val snapshot = AggregatedUsageSnapshotMapper.map(
             AndroidAggregateEvidence(
                 applications = listOf(AndroidAppAggregate("com.video", "Video", 10 * 60_000L)),
@@ -192,6 +192,8 @@ class AggregatedUsageSnapshotMapperTest {
                     RawUsageEvent(Instant.parse("2026-10-16T09:30:00Z").toEpochMilli(), "com.video", UsageEvents.Event.ACTIVITY_RESUMED, "ACTIVITY_RESUMED", "Player"),
                 ),
                 nightForegroundMillis = 10 * 60_000L,
+                applicationStatus = UsageMetricStatus.INCOMPLETE,
+                nightFailureStatus = UsageMetricStatus.INCOMPLETE,
             ),
             profile,
             Instant.parse("2026-10-16T20:00:00Z"),
@@ -199,8 +201,29 @@ class AggregatedUsageSnapshotMapperTest {
             "snapshot-open-night",
         )
 
-        assertNull(snapshot.lastNightActivityAt)
-        assertEquals("INCOMPLETE", snapshot.metricStatuses.lastNightActivityAt)
+        assertEquals("2026-10-16T06:30:00-03:00", snapshot.lastNightActivityAt)
+        assertEquals("MEASURED", snapshot.metricStatuses.lastNightActivityAt)
+        assertEquals(10, snapshot.totalUsageMinutes)
+        assertEquals(10, snapshot.nightUsageMinutes)
+        assertEquals("INCOMPLETE", snapshot.metricStatuses.totalUsageMinutes)
+        assertEquals("INCOMPLETE", snapshot.metricStatuses.nightUsageMinutes)
         assertEquals("PARTIAL", snapshot.coverageStatus)
+    }
+
+    @Test fun `closed day snapshot preserves its local date and ends at midnight`() {
+        val snapshot = AggregatedUsageSnapshotMapper.map(
+            AndroidAggregateEvidence(
+                applications = listOf(AndroidAppAggregate("com.video", "Video", 10 * 60_000L)),
+                events = listOf(RawUsageEvent(Instant.parse("2026-10-17T02:26:00Z").toEpochMilli(), "com.video", UsageEvents.Event.ACTIVITY_RESUMED, "ACTIVITY_RESUMED", "Player")),
+                nightForegroundMillis = 10 * 60_000L,
+            ), profile, Instant.parse("2026-10-17T12:00:00Z"), zone, "snapshot-closed",
+            measurementDate = LocalDate.of(2026, 10, 16),
+        )
+        assertEquals("2026-10-16", snapshot.date)
+        assertEquals("2026-10-16T00:00:00-03:00", snapshot.periodStartAt)
+        assertEquals("2026-10-17T00:00:00-03:00", snapshot.periodEndAt)
+        assertEquals("2026-10-17T09:00:00-03:00", snapshot.capturedAt)
+        assertEquals("2026-10-16T23:26:00-03:00", snapshot.lastNightActivityAt)
+        assertEquals("MEASURED", snapshot.metricStatuses.lastNightActivityAt)
     }
 }

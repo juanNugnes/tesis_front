@@ -11,6 +11,8 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +38,7 @@ data class UsageSnapshotQueue(
     val entries: List<PendingUsageSnapshot> = emptyList(),
     val lastCaptureAtEpochMillis: Long? = null,
     val lastSnapshot: UsageSnapshotRequest? = null,
+    val lastClosedSnapshot: UsageSnapshotRequest? = null,
 ) {
     val pendingCount: Int get() = entries.count { it.state == UsageQueueEntryState.PENDING }
     val quarantinedCount: Int get() = entries.count { it.state == UsageQueueEntryState.QUARANTINED }
@@ -109,7 +112,7 @@ class UsageSyncCoordinator(
                     entry.authorizationBlockReason == UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED &&
                     entry.blockedCredentialFingerprint == fingerprint
             }
-            .minByOrNull { Instant.parse(it.request.capturedAt) }
+            .minByOrNull { parseUsageTimestamp(it.request.capturedAt) }
             ?: return@withLock outcome(UsageSyncStatus.AUTHORIZATION_PAUSED, profileId, authorizationMessage(UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED), UsageAuthorizationBlockReason.MONITORING_NOT_AUTHORIZED)
 
         markAttempt(profileId, blocked)
@@ -117,7 +120,8 @@ class UsageSyncCoordinator(
             val response = authorization.execute { header -> api.postUsageSnapshot(profileId, header, blocked.request) }
             removeEntry(profileId, blocked.request.snapshotId)
             unblockMonitoringAuthorization(profileId, fingerprint)
-            outcome(UsageSyncStatus.SYNCED, profileId, null, overview = response.usage.toOverview())
+            val currentDate = queueStore.load(profileId).lastSnapshot?.date
+            outcome(UsageSyncStatus.SYNCED, profileId, null, overview = response.usage.toOverview().takeIf { currentDate == null || response.usage.date == currentDate })
         } catch (exception: DeviceAuthenticationRequiredException) {
             val reason = when (exception.reason) {
                 DeviceAuthenticationFailureReason.MISSING_CREDENTIAL -> UsageAuthorizationBlockReason.MISSING_CREDENTIAL
@@ -187,7 +191,7 @@ class UsageSyncCoordinator(
             queue = queueStore.load(profileId)
             val next = queue.entries.asSequence()
                 .filter { it.state == UsageQueueEntryState.PENDING }
-                .minByOrNull { Instant.parse(it.request.capturedAt) }
+                .minByOrNull { parseUsageTimestamp(it.request.capturedAt) }
 
             if (next == null) {
                 if (!capturedThisRun) {
@@ -216,7 +220,8 @@ class UsageSyncCoordinator(
             markAttempt(profileId, next)
             try {
                 val response = authorization.execute { header -> api.postUsageSnapshot(profileId, header, next.request) }
-                latestOverview = response.usage.toOverview()
+                val currentDate = queueStore.load(profileId).lastSnapshot?.date
+                if (currentDate == null || response.usage.date == currentDate) latestOverview = response.usage.toOverview()
                 removeEntry(profileId, next.request.snapshotId)
             } catch (exception: DeviceAuthenticationRequiredException) {
                 val reason = when (exception.reason) {
@@ -271,15 +276,26 @@ class UsageSyncCoordinator(
         if (queue.lastCaptureAtEpochMillis?.let { now - it < CAPTURE_INTERVAL_MILLIS } == true) return CaptureResult.NOT_DUE
         if (queue.activeEntryCount() >= MAX_QUEUE_ENTRIES) return CaptureResult.FULL
         val request = collector.capture(profile, Instant.ofEpochMilli(now))
+        val previous = queue.lastSnapshot
+        val yesterday = LocalDate.parse(request.date).minusDays(1)
+        // Only close a day already observed with this collector version and timezone.
+        // Installing an update must not start a backfill of older historical dates.
+        val closed = if (previous?.date == yesterday.toString() &&
+            previous.calculationVersion == request.calculationVersion && previous.timezone == request.timezone) {
+            collector.captureClosedDay(profile, Instant.ofEpochMilli(now), yesterday)
+        } else null
+        val requests = listOfNotNull(closed, request)
+        if (queue.activeEntryCount() + requests.size > MAX_QUEUE_ENTRIES) return CaptureResult.FULL
         var result = CaptureResult.NOT_DUE
         queueStore.update(requireNotNull(profile.id)) { current ->
             when {
                 current.lastCaptureAtEpochMillis?.let { now - it < CAPTURE_INTERVAL_MILLIS } == true -> current
-                current.activeEntryCount() >= MAX_QUEUE_ENTRIES -> current.also { result = CaptureResult.FULL }
+                current.activeEntryCount() + requests.size > MAX_QUEUE_ENTRIES -> current.also { result = CaptureResult.FULL }
                 else -> current.copy(
-                    entries = (current.entries + PendingUsageSnapshot(profile.id, request)).sortedBy { Instant.parse(it.request.capturedAt) },
+                    entries = (current.entries + requests.map { PendingUsageSnapshot(profile.id, it) }).sortedBy { parseUsageTimestamp(it.request.capturedAt) },
                     lastCaptureAtEpochMillis = now,
                     lastSnapshot = request,
+                    lastClosedSnapshot = closed ?: current.lastClosedSnapshot,
                 ).also { result = CaptureResult.ADDED }
             }
         }
@@ -353,7 +369,9 @@ class UsageSyncCoordinator(
         overview: UsageOverview? = null,
     ): UsageSyncOutcome {
         val queue = profileId?.let { queueStore.load(it) } ?: UsageSnapshotQueue()
-        val base = overview ?: queue.lastSnapshot?.toOverview() ?: unavailableOverview(message ?: "Todavía no hay métricas disponibles.")
+        val current = overview ?: queue.lastSnapshot?.toOverview() ?: unavailableOverview(message ?: "Todavía no hay métricas disponibles.")
+        val observation = latestNightActivity(listOfNotNull(queue.lastClosedSnapshot, queue.lastSnapshot).mapNotNull { it.nightObservation() }, Instant.ofEpochMilli(nowEpochMillis()))
+        val base = if (queue.lastSnapshot != null) current.withNightObservation(observation) else current
         return UsageSyncOutcome(status, if (message == null) base else base.withMessage(message), queue.pendingCount, queue.quarantinedCount, authorizationReason)
     }
 
@@ -411,15 +429,26 @@ class AdultUsageRepository(
     private val profileStore: ProfileLocalStore,
     private val api: HabitsApi,
     private val authorization: RequestAuthorization,
+    private val now: () -> Instant = Instant::now,
     private val currentDate: () -> LocalDate = LocalDate::now,
 ) : UsageRepository {
     private var latest: UsageOverview? = null
     override suspend fun overview(period: DashboardPeriod): UsageOverview {
-        val profileId = profileStore.profile.first()?.id ?: return unavailableOverview("Seleccioná un perfil vinculado.")
+        val profile = profileStore.profile.first() ?: return unavailableOverview("Seleccioná un perfil vinculado.")
+        val profileId = profile.id ?: return unavailableOverview("Seleccioná un perfil vinculado.")
         val end = currentDate()
         val start = if (period == DashboardPeriod.WEEK) end.minusDays(6) else end
-        val records = authorization.execute { token -> api.getUsageRange(profileId, token, start.toString(), end.toString()) }
-        return aggregate(records, if (period == DashboardPeriod.WEEK) 7 else 1).also { latest = it }
+        val records = authorization.execute { token -> api.getUsageRange(profileId, token, start.minusDays(1).toString(), end.toString()) }
+        val days = records.filter { it.date >= start.toString() && it.date <= end.toString() }
+        val observation = latestNightActivity(records.mapNotNull { it.nightObservation() }, now(), if (period == DashboardPeriod.WEEK) 7 else 1)
+        val overview = aggregate(days, if (period == DashboardPeriod.WEEK) 7 else 1).withNightObservation(observation)
+        return overview.copy(
+            usage = if (days.isEmpty() && observation != null) overview.usage.copy(
+                informationMessage = "Se muestra la última actividad nocturna disponible. Todavía no hay mediciones diarias para el período seleccionado.",
+            ) else overview.usage,
+            nightWindowStart = overview.nightWindowStart ?: observation?.startTime?.toString() ?: profile.sleepStart,
+            nightWindowEnd = overview.nightWindowEnd ?: observation?.endTime?.toString() ?: profile.sleepEnd,
+        ).also { latest = it }
     }
     override suspend fun daily(period: DashboardPeriod): DailyUsage = latest?.usage ?: overview(period).usage
     override suspend fun apps(): List<AppUsage> = latest?.applications.orEmpty()
@@ -444,10 +473,11 @@ internal fun aggregate(records: List<DailyUsageReadDto>, expectedDays: Int): Usa
         AppUsage(values.mapNotNull(AppUsageReadDto::appName).firstOrNull() ?: packageName, packageName, values.sumOf(AppUsageReadDto::usageMinutes), values.mapNotNull(AppUsageReadDto::category).distinct().singleOrNull())
     }.sortedByDescending(AppUsage::minutes).takeIf { records.any { it.applications != null } }
     val windows = records.mapNotNull(DailyUsageReadDto::nightWindow).distinct()
-    val lastNightRecord = if (statuses.lastNightActivityAt == UsageMetricStatus.MEASURED) {
-        records.mapNotNull { record -> record.lastNightActivityAt.toInstantOrNull()?.let { it to record } }
-            .maxByOrNull { it.first }
-    } else null
+    val lastNightRecord = records.asSequence()
+        .filter { it.periodsUniform && it.metricStatuses.lastNightActivityAt == UsageMetricStatus.MEASURED.name }
+        .filter { record -> record.timezone?.let { runCatching { ZoneId.of(it) }.isSuccess } == true }
+        .mapNotNull { record -> record.lastNightActivityAt.toInstantOrNull()?.let { it to record } }
+        .maxByOrNull { it.first }
     return UsageOverview(
         DailyUsage(
             sumAvailable(records.map(DailyUsageReadDto::totalUsageMinutes)), null,
@@ -462,6 +492,7 @@ internal fun aggregate(records: List<DailyUsageReadDto>, expectedDays: Int): Usa
             },
         ), apps, statuses.applications, windows.singleOrNull()?.startLocalTime, windows.singleOrNull()?.endLocalTime, records.size,
         lastNightRecord?.first, lastNightRecord?.second?.timezone,
+        lastNightActivityStatus = if (lastNightRecord != null) UsageMetricStatus.MEASURED else statuses.lastNightActivityAt,
     )
 }
 
@@ -473,9 +504,24 @@ internal fun UsageSnapshotRequest.toOverview(message: String? = null): UsageOver
 )
 
 internal fun DailyUsageReadDto.toOverview() = aggregate(listOf(this), 1)
+
+private fun observation(at: String?, zone: String?, window: NightWindowDto?, status: String?): NightActivityObservation? {
+    if (status != UsageMetricStatus.MEASURED.name || at == null || zone == null || window == null) return null
+    return runCatching {
+        NightActivityObservation(parseUsageTimestamp(at), zone, LocalTime.parse(window.startLocalTime), LocalTime.parse(window.endLocalTime))
+    }.getOrNull()
+}
+
+private fun UsageSnapshotRequest.nightObservation() = observation(lastNightActivityAt, timezone, nightWindow, metricStatuses.lastNightActivityAt)
+private fun DailyUsageReadDto.nightObservation() = if (periodsUniform) observation(lastNightActivityAt, timezone, nightWindow, metricStatuses.lastNightActivityAt) else null
+private fun UsageOverview.withNightObservation(observation: NightActivityObservation?) = copy(
+    lastNightActivityAt = observation?.timestamp,
+    lastNightActivityTimezone = observation?.timeZone,
+    lastNightActivityStatus = if (observation == null) UsageMetricStatus.UNAVAILABLE else UsageMetricStatus.MEASURED,
+)
 private fun UsageMetricStatusesDto.toDomain() = UsageMetricStatuses(totalUsageMinutes.toMetricStatus(), sessionCount.toMetricStatus(), nightUsageMinutes.toMetricStatus(), maxSessionMinutes.toMetricStatus(), unlockCount.toMetricStatus(), applications.toMetricStatus(), lastNightActivityAt.toMetricStatus())
 private fun String?.toMetricStatus() = this?.let { value -> runCatching { UsageMetricStatus.valueOf(value) }.getOrNull() } ?: UsageMetricStatus.UNAVAILABLE
-private fun String?.toInstantOrNull(): Instant? = this?.let { runCatching { Instant.parse(it) }.getOrNull() }
+private fun String?.toInstantOrNull(): Instant? = this?.let { runCatching { parseUsageTimestamp(it) }.getOrNull() }
 private fun String.toCoverage() = runCatching { UsageCoverageStatus.valueOf(this) }.getOrDefault(UsageCoverageStatus.UNKNOWN)
 private fun sumAvailable(values: List<Int?>): Int? = values.filterNotNull().takeIf(List<Int>::isNotEmpty)?.sum()
 private fun combineStatus(statuses: List<String>, complete: Boolean): UsageMetricStatus {

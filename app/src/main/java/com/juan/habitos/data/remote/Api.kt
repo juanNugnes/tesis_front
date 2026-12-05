@@ -27,7 +27,6 @@ data class ProfileUpdateRequest(
     val alias: String? = null,
     val age: Int? = null,
     val avatar: String? = null,
-    val active: Boolean? = null,
 )
 
 data class ProfileSettingsDto(

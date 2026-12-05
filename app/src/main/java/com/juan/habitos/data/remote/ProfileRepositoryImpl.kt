@@ -110,7 +110,6 @@ internal fun Profile.toUpdateProfileRequest() = ProfileUpdateRequest(
     alias = name,
     age = age,
     avatar = avatar.toRemoteAvatar(),
-    active = active,
 )
 
 internal fun ProfileDetailDto.toDomain(localFallback: Profile? = null) = Profile(
