@@ -130,7 +130,7 @@ private val tabs = listOf("📊\nRESUMEN", "📱\nAPPS", "🌙\nNOCTURNO", "🧠
 ) {
     AdultSectionCard("Evaluaciones históricas C1") {
         Text(
-            "Comparaciones históricas ya realizadas. Son independientes de los mensajes y avisos semanales.",
+            "Acá podés consultar las evaluaciones del historial de uso de este perfil. Se muestran por separado de los mensajes y avisos semanales.",
             color = Color(0xFFCBD5E1),
             fontSize = 15.sp,
             lineHeight = 22.sp,
@@ -156,8 +156,8 @@ private val tabs = listOf("📊\nRESUMEN", "📱\nAPPS", "🌙\nNOCTURNO", "🧠
                         !state.forbidden -> TextButton(onClick = onRefresh) { Text("Reintentar") }
                     }
                 }
-                if (state.loaded && state.items.isEmpty()) Text(
-                    "Todavía no existen evaluaciones históricas para este perfil.",
+                if (state.showEmptyEvaluations) Text(
+                    "Todavía no hay evaluaciones históricas disponibles para este perfil.",
                     color = Color(0xFFCBD5E1),
                 )
                 state.items.forEach { item ->

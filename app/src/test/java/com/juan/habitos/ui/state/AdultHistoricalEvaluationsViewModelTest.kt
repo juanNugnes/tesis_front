@@ -138,6 +138,7 @@ class AdultHistoricalEvaluationsViewModelTest {
         advanceUntilIdle()
         assertTrue(viewModel.state.value.loaded)
         assertTrue(viewModel.state.value.items.isEmpty())
+        assertTrue(viewModel.state.value.showEmptyEvaluations)
 
         viewModel.refresh()
         advanceUntilIdle()
@@ -146,6 +147,27 @@ class AdultHistoricalEvaluationsViewModelTest {
         assertEquals(listOf("profile-one", "profile-one"), requestedProfiles)
         assertFalse(viewModel.state.value.loading)
         assertFalse(viewModel.state.value.refreshing)
+    }
+
+    @Test fun `failed refresh after empty response does not claim the profile has no evaluations`() = runTest(dispatcher) {
+        for (failure in listOf(IOException("offline"), AdultAuthenticationRequiredException(), AdultAuthorizationException())) {
+            var calls = 0
+            val viewModel = AdultHistoricalEvaluationsViewModel(
+                Profiles(),
+                AdultHistoricalEvaluationsRepository {
+                    if (++calls > 1) throw failure
+                    emptyList()
+                },
+            )
+            assertFalse(viewModel.state.value.showEmptyEvaluations)
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.showEmptyEvaluations)
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.loaded)
+            assertNotNull(viewModel.state.value.error)
+            assertFalse(viewModel.state.value.showEmptyEvaluations)
+        }
     }
 
     @Test fun `authentication and profile permission failures remain distinct`() = runTest(dispatcher) {

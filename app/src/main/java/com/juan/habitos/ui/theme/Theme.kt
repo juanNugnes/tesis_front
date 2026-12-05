@@ -2,7 +2,11 @@ package com.juan.habitos.ui.theme
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -19,4 +23,13 @@ private val ReadableTypography = Typography().let { base ->
         labelLarge = base.labelLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
     )
 }
-@Composable fun AppTheme(content: @Composable () -> Unit) { MaterialTheme(colorScheme = Colors, typography = ReadableTypography, content = content) }
+@Composable
+fun AppTheme(content: @Composable () -> Unit) {
+    val systemDensity = LocalDensity.current
+    val appDensity = remember(systemDensity) {
+        Density(density = systemDensity.density, fontScale = systemDensity.fontScale * 1.2f)
+    }
+    CompositionLocalProvider(LocalDensity provides appDensity) {
+        MaterialTheme(colorScheme = Colors, typography = ReadableTypography, content = content)
+    }
+}

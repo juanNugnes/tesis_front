@@ -37,7 +37,11 @@ data class AdultHistoricalEvaluationsUiState(
     val error: String? = null,
     val authenticationRequired: Boolean = false,
     val forbidden: Boolean = false,
-)
+) {
+    val showEmptyEvaluations: Boolean
+        get() = profileId != null && loaded && !loading && !refreshing && error == null &&
+            !authenticationRequired && !forbidden && items.isEmpty()
+}
 
 private val historicalDateFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
