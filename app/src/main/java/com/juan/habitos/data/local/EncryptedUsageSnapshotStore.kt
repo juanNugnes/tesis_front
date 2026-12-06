@@ -11,8 +11,8 @@ import com.juan.habitos.data.remote.UsageAuthorizationBlockReason
 import com.juan.habitos.data.remote.UsageQueueEntryState
 import com.juan.habitos.data.remote.UsageSnapshotQueue
 import com.juan.habitos.data.remote.UsageSnapshotRequest
+import com.juan.habitos.data.remote.parseUsageTimestamp
 import java.security.KeyStore
-import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -63,7 +63,7 @@ class EncryptedUsageSnapshotStore(context: Context) : PendingUsageSnapshotStore 
                     authorizationBlockReason = UsageAuthorizationBlockReason.FORBIDDEN.takeIf { legacy.authorizationBlocked },
                 )
             ),
-            lastCaptureAtEpochMillis = runCatching { Instant.parse(legacy.request.capturedAt).toEpochMilli() }.getOrNull(),
+            lastCaptureAtEpochMillis = runCatching { parseUsageTimestamp(legacy.request.capturedAt).toEpochMilli() }.getOrNull(),
             lastSnapshot = legacy.request,
         )
     }
@@ -74,7 +74,7 @@ class EncryptedUsageSnapshotStore(context: Context) : PendingUsageSnapshotStore 
         require(profileEntries.map { it.request.snapshotId }.distinct().size == profileEntries.size) {
             "Duplicate usage snapshot UUID in encrypted queue"
         }
-        return copy(entries = profileEntries.sortedBy { Instant.parse(it.request.capturedAt) })
+        return copy(entries = profileEntries.sortedBy { parseUsageTimestamp(it.request.capturedAt) })
     }
 
     private fun key(profileId: String) = "pending_$profileId"

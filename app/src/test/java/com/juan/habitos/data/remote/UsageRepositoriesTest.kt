@@ -63,6 +63,18 @@ private fun request(id: String = "snapshot-1", capturedAt: String = "2026-10-16T
 
 private fun statuses(value: String = "MEASURED") = UsageMetricStatusesDto(value, value, value, value, value, value)
 
+private class MidnightCollector : UsageSnapshotCollector {
+    var captures = 0
+    var closures = 0
+    override fun capture(profile: Profile, capturedAt: Instant) = request("current-${++captures}", capturedAt.toString()).copy(
+        date = "2026-10-17", periodStartAt = "2026-10-17T03:00:00Z", calculationVersion = "android-collector-1.2.2",
+    )
+    override fun captureClosedDay(profile: Profile, capturedAt: Instant, date: LocalDate) = request("closed-${++closures}", capturedAt.toString()).copy(
+        date = date.toString(), periodEndAt = "2026-10-17T03:00:00Z", calculationVersion = "android-collector-1.2.2",
+        lastNightActivityAt = "2026-10-17T02:26:00Z", metricStatuses = statuses().copy(lastNightActivityAt = "MEASURED"),
+    )
+}
+
 private fun read(
     profileId: String = "profile-1", date: String = "2026-10-16", total: Int? = 120,
     sessions: Int? = 4, night: Int? = 10, maxSession: Int? = 40, unlocks: Int? = 5,
@@ -88,7 +100,11 @@ private fun coordinator(
     profiles: UsageTestProfileStore = UsageTestProfileStore(Profile("Juana", "fox", 9, id = "profile-1")),
     credentials: UsageTestCredentialStore = UsageTestCredentialStore(),
     collector: UsageSnapshotCollector,
-    api: HabitsApi,
+    api: HabitsApi = usageApi { name, args ->
+        check(name == "postUsageSnapshot")
+        val payload = args[2] as UsageSnapshotRequest
+        UsageWriteResultDto("created", read(date = payload.date, total = payload.totalUsageMinutes))
+    },
     store: MemoryPendingUsageStore = MemoryPendingUsageStore(),
     now: () -> Long = { Instant.parse("2026-10-16T20:00:00Z").toEpochMilli() },
     permission: () -> Boolean = { true },
@@ -490,7 +506,7 @@ class UsageRepositoriesTest {
         val overview = repository.overview(DashboardPeriod.WEEK)
 
         assertEquals("profile-1", calls.single()[0])
-        assertEquals("2026-10-10", calls.single()[2])
+        assertEquals("2026-10-09", calls.single()[2])
         assertEquals(180, overview.usage.currentMinutes)
         assertEquals(6, overview.usage.sessionCount)
         assertEquals(90, overview.applications?.single()?.minutes)
@@ -535,5 +551,187 @@ class UsageRepositoriesTest {
         assertNull(overview.lastNightActivityAt)
         assertNull(overview.lastNightActivityTimezone)
         assertEquals(UsageMetricStatus.UNAVAILABLE, overview.usage.metricStatuses.lastNightActivityAt)
+    }
+
+    @Test fun `partial week keeps measured observation while coverage and sums stay partial`() {
+        val overview = aggregate(
+            listOf(
+                read(date = "2026-10-15", total = 120, metricStatuses = statuses().copy(lastNightActivityAt = "MEASURED"),
+                    lastNightActivityAt = "2026-10-15T23:40:00-03:00"),
+                read(date = "2026-10-16", total = 60, metricStatuses = statuses().copy(lastNightActivityAt = "UNAVAILABLE")),
+            ), expectedDays = 7,
+        )
+        assertEquals(Instant.parse("2026-10-16T02:40:00Z"), overview.lastNightActivityAt)
+        assertEquals("America/Argentina/Buenos_Aires", overview.lastNightActivityTimezone)
+        assertEquals(UsageMetricStatus.MEASURED, overview.lastNightActivityStatus)
+        assertEquals(UsageMetricStatus.INCOMPLETE, overview.usage.metricStatuses.lastNightActivityAt)
+        assertEquals(UsageMetricStatus.INCOMPLETE, overview.usage.metricStatuses.totalUsageMinutes)
+        assertEquals(180, overview.usage.currentMinutes)
+        assertTrue(overview.usage.informationMessage!!.contains("2 de los 7"))
+    }
+
+    @Test fun `newer invalid or unverified records cannot replace a measured nighttime observation`() {
+        val measured = statuses().copy(lastNightActivityAt = "MEASURED")
+        val real = read(date = "2026-10-15", metricStatuses = measured, lastNightActivityAt = "2026-10-15T23:40:00-03:00")
+        val invalid = read(date = "2026-10-16", metricStatuses = measured, lastNightActivityAt = "2026-10-16T23:50:00-03:00")
+        for (newer in listOf(
+            invalid.copy(metricStatuses = measured.copy(lastNightActivityAt = "INCOMPLETE")),
+            invalid.copy(metricStatuses = measured.copy(lastNightActivityAt = "PERMISSION_DENIED")),
+            invalid.copy(metricStatuses = measured.copy(lastNightActivityAt = "CAPTURE_ERROR")),
+            invalid.copy(lastNightActivityAt = "not a timestamp"),
+            invalid.copy(timezone = "Invalid/Timezone"),
+            invalid.copy(timezone = null),
+            invalid.copy(periodsUniform = false),
+        )) {
+            val overview = aggregate(listOf(newer, real), expectedDays = 7)
+            assertEquals(Instant.parse("2026-10-16T02:40:00Z"), overview.lastNightActivityAt)
+            assertEquals(UsageMetricStatus.MEASURED, overview.lastNightActivityStatus)
+        }
+    }
+
+    @Test fun `unverified timestamp and incompatible daily sources never yield a last activity`() {
+        val record = read(metricStatuses = statuses().copy(lastNightActivityAt = "INCOMPLETE"), lastNightActivityAt = "2026-10-16T23:40:00-03:00")
+        assertNull(aggregate(listOf(record), 1).lastNightActivityAt)
+        assertNull(aggregate(listOf(record.copy(periodsUniform = false, metricStatuses = statuses().copy(lastNightActivityAt = "MEASURED"))), 1).lastNightActivityAt)
+    }
+
+    @Test fun `adult today includes yesterday evening without adding yesterday totals`() = runTest {
+        val calls = mutableListOf<List<Any?>>()
+        val api = usageApi { name, args ->
+            check(name == "getUsageRange")
+            calls += args.toList()
+            listOf(
+                read(date = "2026-10-15", total = 999, night = 90, metricStatuses = statuses().copy(lastNightActivityAt = "MEASURED"), lastNightActivityAt = "2026-10-15T23:26:00-03:00"),
+                read(date = "2026-10-16", total = 10, night = 0),
+            )
+        }
+        val repository = AdultUsageRepository(
+            UsageTestProfileStore(Profile("Child", "fox", 9, sleepStart = "22:00", sleepEnd = "07:00", id = "profile-1")),
+            api, FixedUsageAuthorization(RequestPrincipal.ADULT), now = { Instant.parse("2026-10-16T20:00:00Z") },
+            currentDate = { LocalDate.of(2026, 10, 16) },
+        )
+        val result = repository.overview(DashboardPeriod.TODAY)
+        assertEquals("2026-10-15", calls.single()[2])
+        assertEquals("2026-10-16", calls.single()[3])
+        assertEquals(Instant.parse("2026-10-16T02:26:00Z"), result.lastNightActivityAt)
+        assertEquals(10, result.usage.currentMinutes)
+        assertEquals(0, result.usage.nightUsageMinutes)
+        assertEquals(1, result.recordCount)
+    }
+
+    @Test fun `adult does not substitute an event from an older rest window`() = runTest {
+        val api = usageApi { _, _ -> listOf(read(date = "2026-10-15", metricStatuses = statuses().copy(lastNightActivityAt = "MEASURED"), lastNightActivityAt = "2026-10-15T06:26:00-03:00")) }
+        val repository = AdultUsageRepository(UsageTestProfileStore(Profile("Child", "fox", 9, id = "profile-1")),
+            api, FixedUsageAuthorization(RequestPrincipal.ADULT), now = { Instant.parse("2026-10-16T20:00:00Z") }, currentDate = { LocalDate.of(2026, 10, 16) })
+        val result = repository.overview(DashboardPeriod.TODAY)
+        assertNull(result.usage.currentMinutes)
+        assertNull(result.lastNightActivityAt)
+    }
+
+    @Test fun `night observation remains available before todays daily record arrives`() = runTest {
+        val api = usageApi { _, _ -> listOf(read(date = "2026-10-15", metricStatuses = statuses().copy(lastNightActivityAt = "MEASURED"), lastNightActivityAt = "2026-10-15T23:26:00-03:00")) }
+        val repository = AdultUsageRepository(UsageTestProfileStore(Profile("Child", "fox", 9, id = "profile-1")),
+            api, FixedUsageAuthorization(RequestPrincipal.ADULT), now = { Instant.parse("2026-10-16T20:00:00Z") }, currentDate = { LocalDate.of(2026, 10, 16) })
+        val result = repository.overview(DashboardPeriod.TODAY)
+        assertNull(result.usage.currentMinutes)
+        assertEquals(Instant.parse("2026-10-16T02:26:00Z"), result.lastNightActivityAt)
+        assertEquals("22:00", result.nightWindowStart)
+        assertEquals("07:00", result.nightWindowEnd)
+        assertTrue(result.usage.informationMessage!!.contains("Se muestra la última actividad nocturna disponible"))
+    }
+
+    @Test fun `midnight closes only a day observed with current collector and sends both dates in order`() = runTest {
+        var now = Instant.parse("2026-10-17T12:00:00Z").toEpochMilli()
+        val previous = request("previous", "2026-10-17T02:30:00Z").copy(calculationVersion = "android-collector-1.2.2")
+        val store = MemoryPendingUsageStore().apply { values["profile-1"] = UsageSnapshotQueue(lastCaptureAtEpochMillis = Instant.parse(previous.capturedAt).toEpochMilli(), lastSnapshot = previous) }
+        var captures = 0
+        var closures = 0
+        val collector = object : UsageSnapshotCollector {
+            override fun capture(profile: Profile, capturedAt: Instant) = request("new-current", capturedAt.toString()).copy(date = "2026-10-17", periodStartAt = "2026-10-17T03:00:00Z", calculationVersion = "android-collector-1.2.2").also { captures++ }
+            override fun captureClosedDay(profile: Profile, capturedAt: Instant, date: LocalDate) = request("new-closed", capturedAt.toString()).copy(
+                date = date.toString(), periodEndAt = "2026-10-17T03:00:00Z", calculationVersion = "android-collector-1.2.2", totalUsageMinutes = 999,
+                lastNightActivityAt = "2026-10-17T02:26:00Z", metricStatuses = statuses().copy(lastNightActivityAt = "MEASURED"),
+            ).also { closures++ }
+        }
+        val sent = mutableListOf<UsageSnapshotRequest>()
+        val api = usageApi { _, args ->
+            val payload = args[2] as UsageSnapshotRequest
+            sent += payload
+            UsageWriteResultDto("created", read(date = payload.date, total = payload.totalUsageMinutes))
+        }
+        val sync = coordinator(collector = collector, api = api, store = store, now = { now })
+        val result = sync.synchronize()
+        assertEquals(listOf("2026-10-16", "2026-10-17"), sent.map { it.date })
+        assertEquals("2026-10-17T03:00:00Z", sent.first().periodEndAt)
+        assertEquals(120, result.overview.usage.currentMinutes)
+        assertEquals(Instant.parse("2026-10-17T02:26:00Z"), result.overview.lastNightActivityAt)
+        assertEquals("new-closed", store.load("profile-1").lastClosedSnapshot?.snapshotId)
+        sync.synchronize()
+        assertEquals(2, sent.size)
+        assertEquals(1, captures)
+        assertEquals(1, closures)
+        now += UsageSyncCoordinator.CAPTURE_INTERVAL_MILLIS
+        sync.synchronize()
+        assertEquals(1, closures)
+    }
+
+    @Test fun `installing new collector does not recapture dates from an earlier collector`() = runTest {
+        val previous = request("old-version", "2026-10-17T02:30:00Z").copy(calculationVersion = "android-collector-1.2.1")
+        val store = MemoryPendingUsageStore().apply { values["profile-1"] = UsageSnapshotQueue(lastSnapshot = previous) }
+        var closures = 0
+        val collector = object : UsageSnapshotCollector {
+            override fun capture(profile: Profile, capturedAt: Instant) = request("new-current", capturedAt.toString()).copy(date = "2026-10-17", calculationVersion = "android-collector-1.2.2")
+            override fun captureClosedDay(profile: Profile, capturedAt: Instant, date: LocalDate): UsageSnapshotRequest? { closures++; return null }
+        }
+        coordinator(collector = collector, store = store, now = { Instant.parse("2026-10-17T12:00:00Z").toEpochMilli() }).synchronize()
+        assertEquals(0, closures)
+        assertNull(store.load("profile-1").lastClosedSnapshot)
+    }
+
+    @Test fun `crossing midnight does not bypass the hourly capture limit`() = runTest {
+        val previous = request("previous", "2026-10-17T02:45:00Z").copy(calculationVersion = "android-collector-1.2.2")
+        val store = MemoryPendingUsageStore().apply { values["profile-1"] = UsageSnapshotQueue(lastCaptureAtEpochMillis = Instant.parse(previous.capturedAt).toEpochMilli(), lastSnapshot = previous) }
+        var captures = 0
+        val collector = UsageSnapshotCollector { _, _ -> captures++; error("Not due") }
+        coordinator(collector = collector, store = store, now = { Instant.parse("2026-10-17T03:15:00Z").toEpochMilli() }).synchronize()
+        assertEquals(0, captures)
+        assertEquals(previous, store.load("profile-1").lastSnapshot)
+    }
+
+    @Test fun `closed day retry reuses queued payload and never creates another capture`() = runTest {
+        val previous = request("previous", "2026-10-17T02:30:00Z").copy(calculationVersion = "android-collector-1.2.2")
+        val store = MemoryPendingUsageStore().apply { values["profile-1"] = UsageSnapshotQueue(lastCaptureAtEpochMillis = Instant.parse(previous.capturedAt).toEpochMilli(), lastSnapshot = previous) }
+        val collector = MidnightCollector()
+        val sent = mutableListOf<UsageSnapshotRequest>()
+        var fail = true
+        val api = usageApi { _, args ->
+            val payload = args[2] as UsageSnapshotRequest
+            sent += payload
+            if (fail) throw IOException("offline")
+            UsageWriteResultDto("created", read(date = payload.date))
+        }
+        val sync = coordinator(collector = collector, api = api, store = store, now = { Instant.parse("2026-10-17T12:00:00Z").toEpochMilli() })
+        assertEquals(UsageSyncStatus.RETRYABLE_FAILURE, sync.synchronize().status)
+        assertEquals(2, store.load("profile-1").pendingCount)
+        fail = false
+        assertEquals(UsageSyncStatus.SYNCED, sync.synchronize().status)
+        assertEquals(listOf("closed-1", "closed-1", "current-1"), sent.map { it.snapshotId })
+        assertEquals(sent[0], sent[1])
+        assertEquals(1, collector.captures)
+        assertEquals(1, collector.closures)
+        assertEquals(0, store.load("profile-1").pendingCount)
+    }
+
+    @Test fun `midnight batch cannot overflow queue or discard the day awaiting closure`() = runTest {
+        val previous = request("previous", "2026-10-17T02:30:00Z").copy(calculationVersion = "android-collector-1.2.2")
+        val entries = (1..47).map { PendingUsageSnapshot("profile-1", request("pending-$it")) }
+        val store = MemoryPendingUsageStore().apply { values["profile-1"] = UsageSnapshotQueue(entries = entries, lastCaptureAtEpochMillis = Instant.parse(previous.capturedAt).toEpochMilli(), lastSnapshot = previous) }
+        val sync = coordinator(collector = MidnightCollector(), api = usageApi { _, _ -> throw IOException("offline") }, store = store, now = { Instant.parse("2026-10-17T12:00:00Z").toEpochMilli() })
+        assertEquals(UsageSyncStatus.QUEUE_FULL, sync.synchronize().status)
+        val queue = store.load("profile-1")
+        assertEquals(entries.map { it.request.snapshotId }, queue.entries.map { it.request.snapshotId })
+        assertEquals(previous, queue.lastSnapshot)
+        assertNull(queue.lastClosedSnapshot)
+        assertEquals(47, queue.pendingCount)
     }
 }

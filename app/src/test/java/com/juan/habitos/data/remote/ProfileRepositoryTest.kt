@@ -235,7 +235,7 @@ class ProfileRepositoryTest {
         assertEquals("Bearer device-token", api.authorization)
         assertEquals("Juanita", api.updateRequest?.alias)
         assertEquals("fox", api.updateRequest?.avatar)
-        assertEquals(false, api.updateRequest?.active)
+        assertFalse(Gson().toJsonTree(api.updateRequest).asJsonObject.has("active"))
         assertEquals("Juanita", updated.name)
         assertFalse(local.profile.value!!.active)
     }
@@ -266,7 +266,7 @@ class ProfileRepositoryTest {
         assertEquals("Sofía", api.updateRequest?.alias)
         assertEquals(10, api.updateRequest?.age)
         assertEquals("frog", api.updateRequest?.avatar)
-        assertEquals(false, api.updateRequest?.active)
+        assertFalse(Gson().toJsonTree(api.updateRequest).asJsonObject.has("active"))
         assertEquals("profile-123", updated.id)
         assertFalse(updated.active)
         assertEquals(cached.schoolSchedules, updated.schoolSchedules)

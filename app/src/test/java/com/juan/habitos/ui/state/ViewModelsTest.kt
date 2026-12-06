@@ -723,7 +723,7 @@ class ViewModelsTest {
                 lastNightActivityTimezone = "America/Argentina/Buenos_Aires",
             ),
         )
-        val vm = AdultViewModel(profileRepo, usage, TestAlerts())
+        val vm = AdultViewModel(profileRepo, usage, TestAlerts(), now = { Instant.parse("2026-10-17T02:50:00Z") })
 
         profileRepo.profile.value = Profile("Child", "fox", 9, id = "profile-1")
         advanceUntilIdle()
@@ -736,6 +736,64 @@ class ViewModelsTest {
         assertNull(formatLastNightActivity(null, "America/Argentina/Buenos_Aires"))
         assertNull(formatLastNightActivity(timestamp, null))
         assertNull(formatLastNightActivity(timestamp, "Invalid/Timezone"))
+    }
+
+    @Test fun `night card today labels yesterday evening and displays the complete configured window`() = runTest(dispatcher) {
+        val profiles = TestProfileRepo()
+        val usage = MutableOverviewUsage(UsageOverview(
+            usage = DailyUsage(currentMinutes = 10, sessionCount = 1), applications = emptyList(), applicationsStatus = UsageMetricStatus.MEASURED,
+            nightWindowStart = "22:00", nightWindowEnd = "07:00",
+            lastNightActivityAt = Instant.parse("2026-12-05T01:26:00Z"), lastNightActivityTimezone = "America/Argentina/Buenos_Aires",
+            lastNightActivityStatus = UsageMetricStatus.MEASURED,
+        ))
+        val vm = AdultViewModel(profiles, usage, TestAlerts(), now = { Instant.parse("2026-12-05T20:00:00Z") })
+        profiles.profile.value = Profile("Child", "fox", 9, id = "profile-1")
+        advanceUntilIdle()
+        assertEquals("04/12 22:26", vm.state.value.nightTab.lastActivity)
+        assertEquals("22:00", vm.state.value.nightTab.bedtime)
+        assertEquals("07:00", vm.state.value.nightTab.restEnd)
+        assertEquals(10, vm.state.value.usage.currentMinutes)
+    }
+
+    @Test fun `night card keeps dated measured observation in an incomplete week`() = runTest(dispatcher) {
+        val profiles = TestProfileRepo()
+        val baseUsage = DailyUsage(currentMinutes = 60, sessionCount = null, nightUsageMinutes = 20)
+        val usage = MutableOverviewUsage(UsageOverview(
+            usage = baseUsage.copy(
+                metricStatuses = baseUsage.metricStatuses.copy(lastNightActivityAt = UsageMetricStatus.INCOMPLETE),
+                informationMessage = "Hay mediciones de 1 de los 7 días del período.",
+            ),
+            applications = emptyList(), applicationsStatus = UsageMetricStatus.MEASURED,
+            nightWindowStart = "22:00:00", nightWindowEnd = "07:00:00",
+            lastNightActivityAt = Instant.parse("2026-10-17T02:42:00Z"),
+            lastNightActivityTimezone = "America/Argentina/Buenos_Aires",
+            lastNightActivityStatus = UsageMetricStatus.MEASURED,
+        ))
+        val vm = AdultViewModel(profiles, usage, TestAlerts())
+        profiles.profile.value = Profile("Child", "fox", 9, id = "profile-1")
+        vm.period(DashboardPeriod.WEEK)
+        advanceUntilIdle()
+        assertEquals("16/10 23:42", vm.state.value.nightTab.lastActivity)
+        assertEquals("22:00", vm.state.value.nightTab.bedtime)
+        assertEquals("07:00", vm.state.value.nightTab.restEnd)
+        assertEquals("Hay mediciones de 1 de los 7 días del período.", vm.state.value.nightTab.informationMessage)
+        assertNull(vm.state.value.usage.sessionCount)
+    }
+
+    @Test fun `night card never displays a timestamp with denied or incomplete observation status`() = runTest(dispatcher) {
+        for (status in listOf(UsageMetricStatus.PERMISSION_DENIED, UsageMetricStatus.INCOMPLETE, UsageMetricStatus.UNAVAILABLE)) {
+            val profiles = TestProfileRepo()
+            val usage = MutableOverviewUsage(UsageOverview(
+                usage = DailyUsage(currentMinutes = 60, sessionCount = null),
+                applications = emptyList(), applicationsStatus = UsageMetricStatus.MEASURED,
+                lastNightActivityAt = Instant.parse("2026-10-17T02:42:00Z"),
+                lastNightActivityTimezone = "America/Argentina/Buenos_Aires", lastNightActivityStatus = status,
+            ))
+            val vm = AdultViewModel(profiles, usage, TestAlerts())
+            profiles.profile.value = Profile("Child", "fox", 9, id = "profile-1")
+            advanceUntilIdle()
+            assertNull(vm.state.value.nightTab.lastActivity)
+        }
     }
     @Test fun `child state loads confirmed count for exact local day boundaries`() = runTest(dispatcher) {
         val repo = TestActivitySuggestions().apply { selectionCountValue = 4 }

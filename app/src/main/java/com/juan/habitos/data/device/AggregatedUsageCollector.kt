@@ -17,6 +17,8 @@ import java.util.UUID
 
 fun interface UsageSnapshotCollector {
     fun capture(profile: Profile, capturedAt: Instant): UsageSnapshotRequest
+
+    fun captureClosedDay(profile: Profile, capturedAt: Instant, date: LocalDate): UsageSnapshotRequest? = null
 }
 
 data class AndroidAppAggregate(
@@ -36,7 +38,7 @@ data class AndroidAggregateEvidence(
 )
 
 object AggregatedUsageSnapshotMapper {
-    const val CALCULATION_VERSION = "android-collector-1.2"
+    const val CALCULATION_VERSION = "android-collector-1.2.2"
 
     fun map(
         evidence: AndroidAggregateEvidence,
@@ -44,9 +46,11 @@ object AggregatedUsageSnapshotMapper {
         capturedAt: Instant,
         zoneId: ZoneId,
         snapshotId: String = UUID.randomUUID().toString(),
+        measurementDate: LocalDate = capturedAt.atZone(zoneId).toLocalDate(),
     ): UsageSnapshotRequest {
         val captured = capturedAt.atZone(zoneId)
-        val date = captured.toLocalDate()
+        require(!measurementDate.isAfter(captured.toLocalDate())) { "Cannot measure a future date" }
+        val date = measurementDate
         val start = date.atStartOfDay(zoneId)
         val end = captured.coerceAtMost(date.plusDays(1).atStartOfDay(zoneId))
         val baseFailure = evidence.baseFailureStatus
@@ -193,6 +197,16 @@ class AndroidAggregatedUsageCollector(
     override fun capture(profile: Profile, capturedAt: Instant): UsageSnapshotRequest {
         val zone = zoneId()
         val date = capturedAt.atZone(zone).toLocalDate()
+        return captureDay(profile, capturedAt, date, zone)
+    }
+
+    override fun captureClosedDay(profile: Profile, capturedAt: Instant, date: LocalDate): UsageSnapshotRequest {
+        val zone = zoneId()
+        require(date == capturedAt.atZone(zone).toLocalDate().minusDays(1)) { "Only the preceding day can be closed" }
+        return captureDay(profile, capturedAt, date, zone)
+    }
+
+    private fun captureDay(profile: Profile, capturedAt: Instant, date: LocalDate, zone: ZoneId): UsageSnapshotRequest {
         val start = date.atStartOfDay(zone).toInstant()
         val end = capturedAt.coerceAtMost(date.plusDays(1).atStartOfDay(zone).toInstant())
         val evidence = dataSource.queryAggregates(
@@ -200,7 +214,7 @@ class AndroidAggregatedUsageCollector(
             end = end,
             nightIntervals = nightIntervals(profile, date, start, end, zone),
         )
-        return AggregatedUsageSnapshotMapper.map(evidence, profile, capturedAt, zone, snapshotId())
+        return AggregatedUsageSnapshotMapper.map(evidence, profile, capturedAt, zone, snapshotId(), measurementDate = date)
     }
 
     private fun nightIntervals(
